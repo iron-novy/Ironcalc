@@ -1191,7 +1191,9 @@ pub(crate) fn parse_date(
 ///
 /// long_date -> name_month space day ("," [space] | space) year | day space name_month space year
 /// space -> one or more white space characters
-fn parse_long_date(
+///
+/// `parse_date` and `DATEVALUE` use this grammar. The text has no white space before or after it.
+pub(crate) fn parse_long_date(
     value: &str,
     locale: &Locale,
     date_system: DateSystem,
