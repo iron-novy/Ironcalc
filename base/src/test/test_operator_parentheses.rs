@@ -5,12 +5,19 @@
 
 use crate::test::util::new_empty_model;
 
-// Writes `first` to A1 and `second` to A2, in this order or in the reverse order.
+// Writes `first` to A1 and `second` to A2, in this order or in the reverse order, with 2 in L1
+// and L2.
 fn assert_pair(first: (&str, &str), second: (&str, &str)) {
+    assert_pair_with("2", first, second);
+}
+
+// Writes `first` to A1 and `second` to A2, in this order or in the reverse order, with `value`
+// in L1 and L2.
+fn assert_pair_with(value: &str, first: (&str, &str), second: (&str, &str)) {
     for reverse in [false, true] {
         let mut model = new_empty_model();
-        model._set("L1", "2");
-        model._set("L2", "2");
+        model._set("L1", value);
+        model._set("L2", value);
         if reverse {
             model._set("A2", second.0);
             model._set("A1", first.0);
@@ -63,4 +70,15 @@ fn formulas_that_round_trip_keep_their_results() {
     assert_pair(("=L1/(2*2)", "0.5"), ("=L2/2*2", "2"));
     assert_pair(("=L1^(2^2)", "16"), ("=L2^2^2", "16"));
     assert_pair(("=-(-L1)", "2"), ("=--L2", "2"));
+}
+
+#[test]
+fn addition_of_a_parenthesized_sum_gives_its_own_result() {
+    assert_pair_with("1", ("=1E+16+(-1E+16+L1)", "0"), ("=1E+16+-1E+16+L2", "1"));
+    assert_pair_with(
+        "1E+308",
+        ("=1E+308+(L1-1E+308)", "1.00E+308"),
+        ("=1E+308+L2-1E+308", "#NUM!"),
+    );
+    assert_pair(("=1+(3-L1)", "2"), ("=1+3-L2", "2"));
 }

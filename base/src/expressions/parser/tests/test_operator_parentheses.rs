@@ -95,6 +95,21 @@ fn comparison_keeps_the_parentheses_of_a_comparison_on_the_right() {
 }
 
 #[test]
+fn addition_keeps_the_parentheses_of_a_sum_on_the_right() {
+    assert_round_trip(&[
+        ("1 + (3+5)", "1+(3+5)"),
+        ("1+(3-L1)", "1+(3-L1)"),
+        ("1E+16+(-1E+16+L1)", "1e16+(-1e16+L1)"),
+        ("1+3+5", "1+3+5"),
+        ("(1+3)+5", "1+3+5"),
+        ("1-(3+4)", "1-(3+4)"),
+        ("-(1+1)", "-(1+1)"),
+        ("(1 - 3) - (3+5)", "1-3-(3+5)"),
+        ("1+(3*5)", "1+3*5"),
+    ]);
+}
+
+#[test]
 fn formulas_that_round_trip_keep_their_text() {
     assert_round_trip(&[
         ("-(L1^2)", "-(L1^2)"),
@@ -127,4 +142,14 @@ fn r1c1_text_keeps_the_parentheses() {
     let without = to_rc_format(&parser.parse("-L1>1", &cell_reference));
     assert_eq!(with, "-(R[0]C[11]>1)");
     assert_eq!(without, "-R[0]C[11]>1");
+}
+
+#[test]
+fn r1c1_text_keeps_the_parentheses_of_a_sum_on_the_right() {
+    let cell_reference = cell_reference();
+    let mut parser = new_parser(vec!["Sheet1".to_string()], vec![], HashMap::new());
+    let with = to_rc_format(&parser.parse("1E+16+(-1E+16+L1)", &cell_reference));
+    let without = to_rc_format(&parser.parse("1E+16+-1E+16+L1", &cell_reference));
+    assert_eq!(with, "1e16+(-1e16+R[0]C[11])");
+    assert_eq!(without, "1e16+-1e16+R[0]C[11]");
 }
