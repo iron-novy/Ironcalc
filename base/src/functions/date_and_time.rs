@@ -185,6 +185,7 @@ use crate::formatter::dates::serial_from_date;
 use crate::formatter::dates::weekday_of_serial;
 use crate::formatter::dates::DateSystem;
 use crate::formatter::dates::DATE_OUT_OF_RANGE_MESSAGE;
+use crate::formatter::format::parse_long_date;
 use crate::formatter::format::parse_time;
 use crate::number_format::to_precision;
 use crate::{
@@ -1302,14 +1303,20 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
         match self.evaluate_node_in_context(&args[0], cell) {
-            CalcResult::String(s) => match parse_datevalue_text(&s, self.date_system) {
-                Ok(n) => CalcResult::Number(n as f64),
-                Err(_) => CalcResult::Error {
-                    error: Error::VALUE,
-                    origin: cell,
-                    message: "Invalid date".to_string(),
-                },
-            },
+            // IronXL: a text that `parse_datevalue_text` refuses can be a long date with a month
+            // name, such as "Jan 2, 2020" or "2 Jan 2020". The shared grammar of the cast reads it.
+            CalcResult::String(s) => {
+                match parse_datevalue_text(&s, self.date_system).or_else(|_| {
+                    parse_long_date(s.trim(), self.locale, self.date_system).map(|(n, _)| n)
+                }) {
+                    Ok(n) => CalcResult::Number(n as f64),
+                    Err(_) => CalcResult::Error {
+                        error: Error::VALUE,
+                        origin: cell,
+                        message: "Invalid date".to_string(),
+                    },
+                }
+            }
             CalcResult::Number(f) => CalcResult::Number(f.floor()),
             CalcResult::Boolean(b) => {
                 if b {
