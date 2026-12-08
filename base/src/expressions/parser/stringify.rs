@@ -2,7 +2,7 @@ use super::{super::utils::quote_name, Node, Reference};
 use crate::constants::{LAST_COLUMN, LAST_ROW};
 use crate::expressions::parser::move_formula::to_string_array_node;
 use crate::expressions::parser::static_analysis::remove_redundant_implicit_intersection;
-use crate::expressions::token::{OpSum, OpUnary};
+use crate::expressions::token::OpUnary;
 use crate::functions::Function;
 use crate::language::{get_language, Language};
 use crate::locale::{get_locale, Locale};
@@ -743,11 +743,12 @@ fn stringify(
                 locale,
                 language,
             );
-            // An addition keeps the text `1+3+5` of `1+(3+5)`, as the old text did.
+            // IronXL: a sum or a difference on the right keeps its parentheses, also after `+`,
+            // because floating-point addition is not associative: `1E+16+(-1E+16+1)` is 0 and
+            // `1E+16+-1E+16+1` is 1.
             let right_str = stringify_operand(
                 right,
-                precedence(right) < SUM_PRECEDENCE
-                    || (matches!(kind, OpSum::Minus) && matches!(**right, OpSumKind { .. })),
+                precedence(right) <= SUM_PRECEDENCE,
                 context,
                 displace_data,
                 export_to_excel,
