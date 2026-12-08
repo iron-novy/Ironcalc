@@ -63,91 +63,68 @@ impl<'a> Model<'a> {
         )
     }
     pub(crate) fn fn_istext(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::String(_) => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.type_test_on_value_or_array(
+            args,
+            cell,
+            |value| matches!(value, CalcResult::String(_)),
+            |element| matches!(element, ArrayNode::String(_)),
+        )
     }
     pub(crate) fn fn_isnontext(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::String(_) => return CalcResult::Boolean(false),
-                _ => {
-                    return CalcResult::Boolean(true);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.type_test_on_value_or_array(
+            args,
+            cell,
+            |value| !matches!(value, CalcResult::String(_)),
+            |element| !matches!(element, ArrayNode::String(_)),
+        )
     }
     pub(crate) fn fn_islogical(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Boolean(_) => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.type_test_on_value_or_array(
+            args,
+            cell,
+            |value| matches!(value, CalcResult::Boolean(_)),
+            |element| matches!(element, ArrayNode::Boolean(_)),
+        )
     }
     pub(crate) fn fn_isblank(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::EmptyCell => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.type_test_on_value_or_array(
+            args,
+            cell,
+            |value| matches!(value, CalcResult::EmptyCell),
+            |element| matches!(element, ArrayNode::Empty),
+        )
     }
     pub(crate) fn fn_iserror(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Error { .. } => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.type_test_on_value_or_array(
+            args,
+            cell,
+            |value| matches!(value, CalcResult::Error { .. }),
+            |element| matches!(element, ArrayNode::Error(_)),
+        )
     }
     pub(crate) fn fn_iserr(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Error { error, .. } => {
-                    if Error::NA == error {
-                        return CalcResult::Boolean(false);
-                    } else {
-                        return CalcResult::Boolean(true);
-                    }
-                }
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.type_test_on_value_or_array(
+            args,
+            cell,
+            |value| matches!(value, CalcResult::Error { error, .. } if *error != Error::NA),
+            |element| matches!(element, ArrayNode::Error(error) if *error != Error::NA),
+        )
     }
     pub(crate) fn fn_isna(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Error {
-                    error: Error::NA, ..
-                } => {
-                    return CalcResult::Boolean(true);
-                }
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.type_test_on_value_or_array(
+            args,
+            cell,
+            |value| {
+                matches!(
+                    value,
+                    CalcResult::Error {
+                        error: Error::NA,
+                        ..
+                    }
+                )
+            },
+            |element| matches!(element, ArrayNode::Error(Error::NA)),
+        )
     }
 
     // Returns true if it is a reference or evaluates to a reference
