@@ -1809,7 +1809,8 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         // IronXL: SEARCHB is SEARCH, so it has the same shape.
         Function::Searchb => scalar_arguments(args),
         Function::Upper => scalar_arguments(args),
-        Function::Value => not_implemented(args),
+        // IronXL: VALUE gives one number for each element of an array or a range.
+        Function::Value => scalar_arguments(args),
         Function::Valuetotext => not_implemented(args),
         Function::Average => not_implemented(args),
         Function::Averagea => not_implemented(args),

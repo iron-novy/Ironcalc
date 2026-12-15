@@ -1227,22 +1227,14 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
         match self.evaluate_node_in_context(&args[0], cell) {
-            CalcResult::String(text) => {
-                let currencies = vec!["$", "€"];
-                if let Ok((value, _)) = parse_formatted_number_with_date_system(
-                    &text,
-                    &currencies,
-                    self.locale,
-                    self.date_system,
-                ) {
-                    return CalcResult::Number(value);
-                };
-                CalcResult::Error {
+            CalcResult::String(text) => match self.value_of_text(&text) {
+                Some(value) => CalcResult::Number(value),
+                None => CalcResult::Error {
                     error: Error::VALUE,
                     origin: cell,
                     message: "Invalid number".to_string(),
-                }
-            }
+                },
+            },
             CalcResult::Number(f) => CalcResult::Number(f),
             CalcResult::Boolean(_) => CalcResult::Error {
                 error: Error::VALUE,
@@ -1250,21 +1242,55 @@ impl<'a> Model<'a> {
                 message: "Invalid number".to_string(),
             },
             error @ CalcResult::Error { .. } => error,
-            CalcResult::Range { .. } => {
-                // TODO Implicit Intersection
-                CalcResult::Error {
-                    error: Error::VALUE,
-                    origin: cell,
-                    message: "Invalid number".to_string(),
-                }
+            // IronXL: VALUE of a range gives one number for each cell, in the shape of the range.
+            CalcResult::Range { left, right } => {
+                let items = self.evaluate_range(left, right);
+                self.value_of_items(items)
             }
             CalcResult::EmptyCell | CalcResult::EmptyArg => CalcResult::Number(0.0),
-            CalcResult::Array(_) | CalcResult::Lambda(_) => CalcResult::Error {
+            // IronXL: VALUE of an array gives one number for each element, in the shape of the array.
+            CalcResult::Array(items) => self.value_of_items(items),
+            CalcResult::Lambda(_) => CalcResult::Error {
                 error: Error::NIMPL,
                 origin: cell,
                 message: "Arrays not supported yet".to_string(),
             },
         }
+    }
+
+    /// IronXL: the number of a text for VALUE, through the shared text-to-number parse of a date,
+    /// a time, a date and time, a percent, a currency, or a number, in the date system of the
+    /// workbook. `None` when the text is not a number.
+    fn value_of_text(&self, text: &str) -> Option<f64> {
+        let currencies = vec!["$", "€"];
+        parse_formatted_number_with_date_system(text, &currencies, self.locale, self.date_system)
+            .ok()
+            .map(|(value, _)| value)
+    }
+
+    /// IronXL: VALUE of each element of an array or a range, in its shape. Each element uses the
+    /// scalar rule: a text gives its number or `#VALUE!`, a number stays, a Boolean gives
+    /// `#VALUE!`, an empty element gives 0, and an error stays that error.
+    fn value_of_items(&self, items: Vec<Vec<ArrayNode>>) -> CalcResult {
+        CalcResult::Array(
+            items
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|item| match item {
+                            ArrayNode::String(text) => match self.value_of_text(&text) {
+                                Some(value) => ArrayNode::Number(value),
+                                None => ArrayNode::Error(Error::VALUE),
+                            },
+                            ArrayNode::Number(f) => ArrayNode::Number(f),
+                            ArrayNode::Boolean(_) => ArrayNode::Error(Error::VALUE),
+                            ArrayNode::Empty => ArrayNode::Number(0.0),
+                            error @ ArrayNode::Error(_) => error,
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn fn_t(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
