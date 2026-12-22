@@ -341,6 +341,11 @@ impl<'a> Model<'a> {
                     }
                 }
             }
+            // IronXL: the parser reads a table name alone as the reference of its body rows, so SHEET of a table
+            // name and of a reference give the sheet of the reference, as in Excel.
+            Node::ReferenceKind { sheet_index, .. } | Node::RangeKind { sheet_index, .. } => {
+                return CalcResult::Number(*sheet_index as f64 + 1.0);
+            }
             Node::NamedVariableKind { name, id: _ } => {
                 return CalcResult::Error {
                     error: Error::NAME,

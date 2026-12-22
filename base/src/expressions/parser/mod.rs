@@ -1122,11 +1122,15 @@ impl<'a> Parser<'a> {
                 if let Some((scope, formula)) = self.get_defined_name(&name, context_sheet_index) {
                     return Node::DefinedNameKind((name, scope, formula));
                 }
+                // IronXL: a table name alone names the body rows of the table, as `Table[#Data]` does in Excel.
+                // A defined name of the same name comes first (above). Table names compare without case.
                 let name_lower = name.to_lowercase();
-                for table_name in self.tables.keys() {
-                    if table_name.to_lowercase() == name_lower {
-                        return Node::TableNameKind(name);
-                    }
+                if self
+                    .tables
+                    .keys()
+                    .any(|table_name| table_name.to_lowercase() == name_lower)
+                {
+                    return self.parse_structured_reference(&name, None, None);
                 }
                 // xlpm: Excel Lambda Parameter
                 let name = name.trim_start_matches("_xlpm.").to_string();

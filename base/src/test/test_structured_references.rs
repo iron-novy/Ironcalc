@@ -254,3 +254,79 @@ fn an_optional_lambda_parameter_in_brackets_still_reads() {
         "3"
     );
 }
+
+#[test]
+fn a_table_name_alone_gives_the_body_rows() {
+    // Excel reads a table name alone as `Table[#Data]`: the body rows, without the header row and the totals row
+    assert_eq!(value_at("Sheet1!F1", "=ROWS(Sales)"), "3");
+    assert_eq!(value_at("Sheet1!F1", "=COLUMNS(Sales)"), "4");
+    assert_eq!(value_at("Sheet1!F1", "=SUM(Sales)"), "206");
+    assert_eq!(value_at("Sheet1!F1", "=COUNTA(Sales)"), "12");
+    assert_eq!(value_at("Sheet1!F1", "=ROWS(Sales[])"), "3");
+    assert_eq!(value_at("Sheet1!F1", "=ROWS(Sales[#Data])"), "3");
+    // Without case, and a table on another sheet without a totals row
+    assert_eq!(value_at("Sheet1!F1", "=ROWS(sales)"), "3");
+    assert_eq!(value_at("Sheet1!F1", "=SUM(SALES)"), "206");
+    assert_eq!(value_at("Sheet1!F1", "=SUM(Plain)"), "15");
+    assert_eq!(value_at("Sheet2!F1", "=ROWS(Plain)"), "2");
+    // A name that is neither a table nor a defined name
+    assert_eq!(value_at("Sheet1!F1", "=ROWS(Nope)"), "#NAME?");
+}
+
+#[test]
+fn a_table_name_alone_follows_the_added_tables() {
+    let mut model = sales_model();
+    model.add_tables(vec![table(
+        "Sales",
+        "Sheet1",
+        "A1:D6",
+        &["Product", "Quantity", "Unit Price", "Amount"],
+        0,
+    )]);
+    model._set("Sheet1!B5", "4");
+    model._set("Sheet1!B6", "5");
+    model._set("Sheet1!F1", "=ROWS(Sales)");
+    model._set("Sheet1!F2", "=SUM(Sales[Quantity])");
+    model.evaluate();
+    assert_eq!(model._get_text("Sheet1!F1"), "5");
+    assert_eq!(model._get_text("Sheet1!F2"), "15");
+}
+
+#[test]
+fn a_defined_name_of_a_table_name_alone_gives_the_body_rows() {
+    let mut model = sales_model();
+    let results = model.add_defined_names(&[("BareName", None, "Sales")]);
+    assert_eq!(results, vec![Ok(())]);
+    model._set("Sheet1!F1", "=ROWS(BareName)");
+    model._set("Sheet1!F2", "=SUM(BareName)");
+    model.evaluate();
+    assert_eq!(model._get_text("Sheet1!F1"), "3");
+    assert_eq!(model._get_text("Sheet1!F2"), "206");
+}
+
+#[test]
+fn a_defined_name_wins_over_a_table_of_the_same_name() {
+    let mut model = sales_model();
+    let results = model.add_defined_names(&[("Sales", None, "Sheet1!$B$2")]);
+    assert_eq!(results, vec![Ok(())]);
+    model._set("Sheet1!F1", "=ROWS(Sales)");
+    model._set("Sheet1!F2", "=SUM(sales)");
+    // A structured reference still names the table
+    model._set("Sheet1!F3", "=SUM(Sales[Quantity])");
+    model.evaluate();
+    assert_eq!(model._get_text("Sheet1!F1"), "1");
+    assert_eq!(model._get_text("Sheet1!F2"), "1");
+    assert_eq!(model._get_text("Sheet1!F3"), "6");
+}
+
+#[test]
+fn sheet_of_a_table_name_gives_the_sheet_of_the_table() {
+    assert_eq!(value_at("Sheet1!F1", "=SHEET(Plain)"), "2");
+    assert_eq!(value_at("Sheet2!F1", "=SHEET(Sales)"), "1");
+    assert_eq!(value_at("Sheet2!F1", "=SHEET(Plain)"), "2");
+    // The same arm reads a reference: Excel gives the sheet of the reference
+    assert_eq!(value_at("Sheet2!F1", "=SHEET(A1)"), "2");
+    assert_eq!(value_at("Sheet1!F1", "=SHEET(Sheet2!A1)"), "2");
+    assert_eq!(value_at("Sheet1!F1", "=SHEET(Sheet2!A1:B2)"), "2");
+    assert_eq!(value_at("Sheet1!F1", "=SHEET(\"Sheet2\")"), "2");
+}
