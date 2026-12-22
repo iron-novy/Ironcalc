@@ -19,16 +19,21 @@ use crate::{
 ///
 /// The shared parsers of the text-to-number cast read the text: `parse_date`, `parse_time`, `parse_date_time`, and
 /// `parse_percent`.
-fn parse_number_criterion(s: &str, locale: &Locale, date_system: DateSystem) -> Option<f64> {
+fn parse_number_criterion(
+    s: &str,
+    locale: &Locale,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Option<f64> {
     let trimmed = s.trim();
     if trimmed.is_empty() || trimmed.parse::<f64>().is_ok() {
         return None;
     }
-    if let Ok((serial, _)) = parse_date(trimmed, locale, date_system) {
+    if let Ok((serial, _)) = parse_date(trimmed, locale, date_system, current_year) {
         return Some(serial as f64);
     }
     parse_time(trimmed)
-        .or_else(|_| parse_date_time(trimmed, locale, date_system))
+        .or_else(|_| parse_date_time(trimmed, locale, date_system, current_year))
         .or_else(|_| parse_percent(trimmed, locale))
         .ok()
         .map(|(number, _)| number)
@@ -383,18 +388,19 @@ pub(crate) fn build_criteria<'a>(
     value: &'a CalcResult,
     locale: &'a Locale,
 ) -> Box<dyn Fn(&CalcResult) -> bool + 'a> {
-    build_criteria_with_date_system(value, locale, DateSystem::Date1900)
+    build_criteria_with_date_system(value, locale, DateSystem::Date1900, Some(2022))
 }
 
 /// IronXL: builds a criterion like `build_criteria`. A date literal gives a serial number of
-/// `date_system`.
+/// `date_system`. A date literal without a year, such as `2-Jan`, is in `current_year`.
 pub(crate) fn build_criteria_with_date_system<'a>(
     value: &'a CalcResult,
     locale: &'a Locale,
     date_system: DateSystem,
+    current_year: Option<i32>,
 ) -> Box<dyn Fn(&CalcResult) -> bool + 'a> {
     match value {
-        CalcResult::String(s) => build_text_criteria(s, locale, date_system),
+        CalcResult::String(s) => build_text_criteria(s, locale, date_system, current_year),
         CalcResult::Number(target) => Box::new(move |x| result_is_equal_to_number(x, *target)),
         CalcResult::Boolean(b) => Box::new(move |x| result_is_equal_to_bool(x, *b)),
         CalcResult::Error { error, .. } => {
@@ -414,6 +420,7 @@ pub(crate) fn build_text_criteria<'a>(
     s: &'a str,
     locale: &'a Locale,
     date_system: DateSystem,
+    current_year: Option<i32>,
 ) -> Box<dyn Fn(&CalcResult) -> bool + 'a> {
     if let Some(v) = s.strip_prefix("<=") {
         // Excel reads the text after the operator without its leading white space.
@@ -423,7 +430,7 @@ pub(crate) fn build_text_criteria<'a>(
             Box::new(move |x| result_is_less_or_equal_than_number(x, f))
         } else if v.is_empty() {
             Box::new(move |_x| false)
-        } else if let Some(f) = parse_number_criterion(v, locale, date_system) {
+        } else if let Some(f) = parse_number_criterion(v, locale, date_system, current_year) {
             Box::new(move |x| result_is_less_or_equal_than_number(x, f))
         } else {
             Box::new(move |x| result_is_less_or_equal_than_string(x, &v.to_lowercase()))
@@ -436,7 +443,7 @@ pub(crate) fn build_text_criteria<'a>(
             Box::new(move |x| result_is_greater_or_equal_than_number(x, f))
         } else if v.is_empty() {
             Box::new(move |_x| false)
-        } else if let Some(f) = parse_number_criterion(v, locale, date_system) {
+        } else if let Some(f) = parse_number_criterion(v, locale, date_system, current_year) {
             Box::new(move |x| result_is_greater_or_equal_than_number(x, f))
         } else {
             Box::new(move |x| result_is_greater_or_equal_than_string(x, &v.to_lowercase()))
@@ -458,7 +465,7 @@ pub(crate) fn build_text_criteria<'a>(
             }
         } else if v.is_empty() {
             Box::new(result_is_not_equal_to_empty)
-        } else if let Some(f) = parse_number_criterion(v, locale, date_system) {
+        } else if let Some(f) = parse_number_criterion(v, locale, date_system, current_year) {
             Box::new(move |x| result_is_not_equal_to_number(x, f))
         } else {
             Box::new(move |x| result_is_not_equal_to_string(x, &v.to_lowercase()))
@@ -471,7 +478,7 @@ pub(crate) fn build_text_criteria<'a>(
             Box::new(move |x| result_is_less_than_number(x, f))
         } else if v.is_empty() {
             Box::new(move |_x| false)
-        } else if let Some(f) = parse_number_criterion(v, locale, date_system) {
+        } else if let Some(f) = parse_number_criterion(v, locale, date_system, current_year) {
             Box::new(move |x| result_is_less_than_number(x, f))
         } else {
             Box::new(move |x| result_is_less_than_string(x, &v.to_lowercase()))
@@ -484,7 +491,7 @@ pub(crate) fn build_text_criteria<'a>(
             Box::new(move |x| result_is_greater_than_number(x, f))
         } else if v.is_empty() {
             Box::new(move |_x| false)
-        } else if let Some(f) = parse_number_criterion(v, locale, date_system) {
+        } else if let Some(f) = parse_number_criterion(v, locale, date_system, current_year) {
             Box::new(move |x| result_is_greater_than_number(x, f))
         } else {
             Box::new(move |x| result_is_greater_than_string(x, &v.to_lowercase()))
@@ -509,7 +516,7 @@ pub(crate) fn build_text_criteria<'a>(
             } else {
                 Box::new(move |_| false)
             }
-        } else if let Some(f) = parse_number_criterion(v, locale, date_system) {
+        } else if let Some(f) = parse_number_criterion(v, locale, date_system, current_year) {
             Box::new(move |x| result_is_equal_to_number(x, f))
         } else {
             Box::new(move |x| result_is_equal_to_string(x, &v.to_lowercase()))

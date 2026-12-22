@@ -1075,15 +1075,95 @@ fn parse_year(year_str: &str) -> Result<(i32, String), String> {
     }
     match year_str.parse::<i32>() {
         Ok(y) => {
-            if y < 30 {
-                Ok((2000 + y, "yy".to_string()))
-            } else if y < 100 {
-                Ok((1900 + y, "yy".to_string()))
+            if y < 100 {
+                Ok((two_digit_year(y), "yy".to_string()))
             } else {
                 Ok((y, "yyyy".to_string()))
             }
         }
         Err(_) => Err("Not a valid year".to_string()),
+    }
+}
+
+/// IronXL: the year of a year number below 100, as Excel reads a 2-digit year: 0 to 29 is 2000 to
+/// 2029, and 30 to 99 is 1930 to 1999.
+fn two_digit_year(year: i32) -> i32 {
+    if year < 30 {
+        2000 + year
+    } else {
+        1900 + year
+    }
+}
+
+/// IronXL: true when `text` has 1 or more ASCII digits and nothing else.
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// IronXL: reads a date text of two parts with a month name, as Excel (en-US) does. Gives the date
+/// serial number and the date format.
+///
+/// The grammar is:
+///
+/// two_part_date -> name_month separator long_year | name_month separator number
+///                | day separator name_month
+/// separator -> "/" | "-" | one or more white space characters
+/// long_year -> 4 digits
+/// number -> 1 or 2 digits
+///
+/// - A month name and a 4-digit year is the first day of that month, such as `Jan 2020`.
+/// - A day and a month name is that day in `current_year`, such as `2-Jan`.
+/// - A month name and a number is that day in `current_year`, such as `Jan 2`. When the number is
+///   not a day of that month in `current_year`, it is a 2-digit year (see `two_digit_year`), and
+///   the date is the first day of that month, such as `Jan-32` for 1 January 1932.
+///
+/// `current_year` is the year of the host clock, as `TODAY` reads it. Without it (`None`), a text
+/// that needs the current year does not read as a date. `parse_date` gives each part.
+fn parse_two_part_date(
+    first: &str,
+    second: &str,
+    locale: &Locale,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Result<(i32, String), String> {
+    let error = || "Not a valid date".to_string();
+    // A date outside the dates of the date system, such as `Jan 1899`, is not a date.
+    let serial = |day: u32, month: u32, year: i32| {
+        date_to_serial_number(day, month, year, date_system)
+            .ok()
+            .filter(|serial| {
+                (date_system.minimum_serial()..=date_system.maximum_serial()).contains(serial)
+            })
+            .ok_or_else(error)
+    };
+    if !is_digits(second) {
+        // A day and a month name, such as `2-Jan`.
+        let (month, _) = parse_month_name(second, locale).ok_or_else(error)?;
+        if !is_digits(first) {
+            return Err(error());
+        }
+        let (day, _) = parse_day(first)?;
+        let year = current_year.ok_or_else(error)?;
+        return Ok((serial(day, month, year)?, "d-mmm".to_string()));
+    }
+    let (month, _) = parse_month_name(first, locale).ok_or_else(error)?;
+    let number = second.parse::<u32>().map_err(|_| error())?;
+    match second.len() {
+        // A month name and a year, such as `Jan 2020`.
+        4 => Ok((serial(1, month, number as i32)?, "mmm-yy".to_string())),
+        1 | 2 => {
+            let year = current_year.ok_or_else(error)?;
+            match serial(number, month, year) {
+                // A month name and a day, such as `Jan 2`.
+                Ok(day) => Ok((day, "d-mmm".to_string())),
+                // A month name and a 2-digit year, such as `Jan-32`.
+                Err(_) => Ok((
+                    serial(1, month, two_digit_year(number as i32))?,
+                    "mmm-yy".to_string(),
+                )),
+            }
+        }
+        _ => Err(error()),
     }
 }
 
@@ -1110,11 +1190,14 @@ fn parse_year(year_str: &str) -> Result<(i32, String), String> {
 // IronXL: the date text can have white space before and after it. A month name in the first or the
 // second part is the month, and the other part is the day, so "2-Jan-2020" and "Jan-2-2020" both
 // read. Number parts keep the order of the locale. A text without a separator reads as a long date
-// (see `parse_long_date`).
+// (see `parse_long_date`). A text of two parts with a month name, with `/`, `-`, or white space
+// between them, reads as `parse_two_part_date` says, such as "Jan 2020" or "2-Jan". `current_year`
+// is the year of the host clock, as `TODAY` reads it.
 pub(crate) fn parse_date(
     value: &str,
     locale: &Locale,
     date_system: DateSystem,
+    current_year: Option<i32>,
 ) -> Result<(i32, String), String> {
     let value = value.trim();
     let separator = if value.contains('/') {
@@ -1124,7 +1207,18 @@ pub(crate) fn parse_date(
     } else if value.contains('.') {
         '.'
     } else {
-        return parse_long_date(value, locale, date_system);
+        return parse_long_date(value, locale, date_system).or_else(|error| {
+            match value.split_once(char::is_whitespace) {
+                Some((first, second)) => parse_two_part_date(
+                    first,
+                    second.trim_start(),
+                    locale,
+                    date_system,
+                    current_year,
+                ),
+                None => Err(error),
+            }
+        });
     };
 
     let parts: Vec<&str> = value.split(separator).collect();
@@ -1156,6 +1250,8 @@ pub(crate) fn parse_date(
                 (parts[1], parts[0], parts[2])
             }
         }
+    } else if parts.len() == 2 && separator != '.' {
+        return parse_two_part_date(parts[0], parts[1], locale, date_system, current_year);
     } else {
         return Err("Not a valid date".to_string());
     };
@@ -1315,11 +1411,12 @@ pub(crate) fn parse_time(value: &str) -> Result<(f64, String), String> {
 /// the day, and the date format then the time format.
 ///
 /// The time part is the last word, or the last two words, such as `6:30 PM`. `parse_date` reads
-/// the date part and `parse_time` reads the time part.
+/// the date part, also a date of two parts such as `Jan 2020`, and `parse_time` reads the time part.
 pub(crate) fn parse_date_time(
     value: &str,
     locale: &Locale,
     date_system: DateSystem,
+    current_year: Option<i32>,
 ) -> Result<(f64, String), String> {
     let value = value.trim();
     let mut date = value;
@@ -1329,7 +1426,7 @@ pub(crate) fn parse_date_time(
         };
         date = &value[..split];
         if let (Ok((serial_number, date_format)), Ok((fraction, time_format))) = (
-            parse_date(date, locale, date_system),
+            parse_date(date, locale, date_system, current_year),
             parse_time(&value[split..]),
         ) {
             return Ok((
@@ -1377,16 +1474,24 @@ pub(crate) fn parse_formatted_number(
     currencies: &[&str],
     locale: &Locale,
 ) -> Result<(f64, Option<String>), String> {
-    parse_formatted_number_with_date_system(original, currencies, locale, DateSystem::Date1900)
+    parse_formatted_number_with_date_system(
+        original,
+        currencies,
+        locale,
+        DateSystem::Date1900,
+        Some(2022),
+    )
 }
 
 /// IronXL: parses a number like `parse_formatted_number`. A date gives a serial number of
-/// `date_system`.
+/// `date_system`. A date text without a year, such as `2-Jan`, is in `current_year`, the year of
+/// the host clock (see `parse_date`).
 pub(crate) fn parse_formatted_number_with_date_system(
     original: &str,
     currencies: &[&str],
     locale: &Locale,
     date_system: DateSystem,
+    current_year: Option<i32>,
 ) -> Result<(f64, Option<String>), String> {
     let value = original.trim();
     let scientific_format = "0.00E+00";
@@ -1435,7 +1540,7 @@ pub(crate) fn parse_formatted_number_with_date_system(
     }
 
     // check if it is a date. IronXL: read the date from the trimmed value, as Excel does
-    if let Ok((serial_number, format)) = parse_date(value, locale, date_system) {
+    if let Ok((serial_number, format)) = parse_date(value, locale, date_system, current_year) {
         return Ok((serial_number as f64, Some(format)));
     }
 
@@ -1445,7 +1550,7 @@ pub(crate) fn parse_formatted_number_with_date_system(
     }
 
     // IronXL: check if it is a date and a time, such as 1/2/2020 12:00
-    if let Ok((serial_number, format)) = parse_date_time(value, locale, date_system) {
+    if let Ok((serial_number, format)) = parse_date_time(value, locale, date_system, current_year) {
         return Ok((serial_number, Some(format)));
     }
 

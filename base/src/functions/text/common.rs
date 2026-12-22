@@ -1263,9 +1263,15 @@ impl<'a> Model<'a> {
     /// workbook. `None` when the text is not a number.
     fn value_of_text(&self, text: &str) -> Option<f64> {
         let currencies = vec!["$", "€"];
-        parse_formatted_number_with_date_system(text, &currencies, self.locale, self.date_system)
-            .ok()
-            .map(|(value, _)| value)
+        parse_formatted_number_with_date_system(
+            text,
+            &currencies,
+            self.locale,
+            self.date_system,
+            self.current_year(),
+        )
+        .ok()
+        .map(|(value, _)| value)
     }
 
     /// IronXL: VALUE of each element of an array or a range, in its shape. Each element uses the

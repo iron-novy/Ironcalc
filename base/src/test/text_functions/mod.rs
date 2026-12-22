@@ -12,6 +12,7 @@ mod fn_textjoin;
 mod fn_textsplit;
 mod fn_unicode;
 mod fn_value_arrays;
+mod fn_value_two_part_date;
 
 use crate::test::util::new_empty_model;
 

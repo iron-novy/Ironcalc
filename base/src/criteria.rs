@@ -36,10 +36,11 @@ impl<'a> Criterion<'a> {
     /// a date, a time, a date and time, a percent, a Boolean, an error, or a wildcard pattern compares as text.
     /// A time, such as `">=12:00"`, compares as its fraction of a day, and a percent, such as `"50%"`, as the number
     /// divided by 100. `locale` and `date_system` read a date, such as `"> 1/1/2024"`, as the formulas of a model
-    /// with the same settings do.
+    /// with the same settings do. IronXL: the criterion has no clock, so a date text that needs the current year,
+    /// such as `"2-Jan"`, compares as text. A month name and a 4-digit year, such as `"Jan 2020"`, is a date.
     pub fn new(criteria: &'a str, locale: &'a Locale, date_system: DateSystem) -> Self {
         Self {
-            test: build_text_criteria(criteria, locale, date_system),
+            test: build_text_criteria(criteria, locale, date_system, None),
         }
     }
 
