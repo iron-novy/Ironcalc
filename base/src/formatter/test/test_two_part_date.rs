@@ -185,11 +185,12 @@ fn a_two_part_date_text_and_a_time() {
 // The current year is the year of the clock at the local UTC offset, as TODAY reads it.
 #[test]
 fn the_current_year_is_the_year_of_the_local_clock() {
-    use crate::{formatter::dates::year_of_serial, wasm_host::excel_serial};
+    use crate::{formatter::dates::year_of_serial, wasm_host::current_year};
     // 2023-12-31T23:30:00Z.
     let ms = 1_704_065_400_000;
-    assert_eq!(excel_serial(ms, 0).and_then(year_of_serial), Some(2023));
-    assert_eq!(excel_serial(ms, 60).and_then(year_of_serial), Some(2024));
-    assert_eq!(excel_serial(ms, -60).and_then(year_of_serial), Some(2023));
+    assert_eq!(current_year(ms, 0), Some(2023));
+    assert_eq!(current_year(ms, 60), Some(2024));
+    assert_eq!(current_year(ms, -60), Some(2023));
+    assert_eq!(current_year(i64::MAX, 0), None);
     assert_eq!(year_of_serial(f64::MAX), None);
 }

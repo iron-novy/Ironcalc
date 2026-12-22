@@ -71,7 +71,7 @@ fn the_other_not_equal_forms_keep_their_results() {
 
 #[test]
 fn the_public_criterion_matches_each_value_that_is_not_the_text() {
-    let criterion = Criterion::new("<>x", get_locale("en").unwrap(), DateSystem::Date1900);
+    let criterion = Criterion::new("<>x", get_locale("en").unwrap(), DateSystem::Date1900, None);
     assert!(criterion.matches(&CriteriaValue::Number(1.0)));
     assert!(criterion.matches(&CriteriaValue::Text("y")));
     assert!(criterion.matches(&CriteriaValue::Empty));

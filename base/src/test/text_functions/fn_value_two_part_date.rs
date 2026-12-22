@@ -192,18 +192,23 @@ fn earlier_date_and_time_texts_keep_their_numbers() {
     assert_eq!(number(&model, "A7"), 1.5);
 }
 
-// The public criterion has no clock: a month name and a year is a date, and a day without a year
-// compares as text.
+// The public criterion reads a date text without a year in the year that its caller gives.
 #[test]
-fn the_public_criterion_reads_a_month_name_and_a_year() {
+fn the_public_criterion_reads_a_two_part_date_in_the_given_year() {
     use crate::criteria::{CriteriaValue, Criterion};
     use crate::formatter::dates::DateSystem;
     use crate::locale::get_locale;
     let en = get_locale("en").unwrap();
-    let month = Criterion::new("Jan 2020", en, DateSystem::Date1900);
+    let month = Criterion::new("Jan 2020", en, DateSystem::Date1900, None);
     assert!(month.matches(&CriteriaValue::Number(43831.0)));
     assert!(!month.matches(&CriteriaValue::Text("Jan 2020x")));
-    let day = Criterion::new("2-Jan", en, DateSystem::Date1900);
-    assert!(day.matches(&CriteriaValue::Text("2-jan")));
-    assert!(!day.matches(&CriteriaValue::Number(44563.0)));
+    let day = Criterion::new(">=2-Jan", en, DateSystem::Date1900, Some(2024));
+    assert!(day.matches(&CriteriaValue::Number(45293.0)));
+    assert!(!day.matches(&CriteriaValue::Number(45292.0)));
+    let day_1904 = Criterion::new("2-Jan", en, DateSystem::Date1904, Some(2024));
+    assert!(day_1904.matches(&CriteriaValue::Number(43831.0)));
+    // Without a year, a day and a month name compares as text.
+    let text = Criterion::new("2-Jan", en, DateSystem::Date1900, None);
+    assert!(text.matches(&CriteriaValue::Text("2-jan")));
+    assert!(!text.matches(&CriteriaValue::Number(44563.0)));
 }
