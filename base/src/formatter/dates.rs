@@ -106,6 +106,12 @@ pub(crate) fn date_of_serial(days: i64, date_system: DateSystem) -> Option<Naive
     NaiveDate::from_num_days_from_ce_opt(days)
 }
 
+/// IronXL: the year of a 1900 serial number with a fraction of a day, such as the serial of the
+/// host clock that `TODAY` reads. `None` when the serial is not a date.
+pub(crate) fn year_of_serial(serial: f64) -> Option<i32> {
+    date_of_serial(serial.floor() as i64, DateSystem::Date1900).map(|date| date.year())
+}
+
 /// IronXL: the weekday of a serial number, as Excel gives it. Excel counts the fictional
 /// 29 February 1900, so in the 1900 date system serial 0 is a Saturday and serial 1 a Sunday.
 /// From serial 61, and in the 1904 date system, the weekday is the weekday of the date.

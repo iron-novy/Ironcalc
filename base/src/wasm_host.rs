@@ -77,6 +77,14 @@ fn xorshift64_star(state: u64) -> (u64, f64) {
     (x, value)
 }
 
+/// IronXL: the year of `ms` (milliseconds since the Unix epoch) at the UTC offset `offset_minutes`,
+/// as `TODAY` reads the clock with the time zone `"Local"`. The text-to-number parse and
+/// `criteria::Criterion` read a date text without a year, such as `2-Jan`, in this year. `None`
+/// when the time is out of range.
+pub fn current_year(ms: i64, offset_minutes: i32) -> Option<i32> {
+    excel_serial(ms, offset_minutes).and_then(crate::formatter::dates::year_of_serial)
+}
+
 /// The Excel serial number of `ms` (milliseconds since the Unix epoch) at a fixed UTC offset.
 pub(crate) fn excel_serial(ms: i64, offset_minutes: i32) -> Option<f64> {
     use chrono::{DateTime, Timelike};

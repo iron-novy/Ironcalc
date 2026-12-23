@@ -162,13 +162,14 @@ impl<'a> Model<'a> {
     {
         let locale = self.locale;
         let date_system = self.date_system;
+        let current_year = self.current_year();
         let build = |row: usize, column: usize| -> Option<Vec<Criterion<'_>>> {
             criteria
                 .iter()
                 .map(|criterion| {
-                    criterion
-                        .at(row, column)
-                        .map(|value| build_criteria_with_date_system(value, locale, date_system))
+                    criterion.at(row, column).map(|value| {
+                        build_criteria_with_date_system(value, locale, date_system, current_year)
+                    })
                 })
                 .collect()
         };

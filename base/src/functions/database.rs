@@ -765,8 +765,13 @@ impl<'a> Model<'a> {
             }
         }
 
-        let formatted_number =
-            parse_formatted_number_with_date_system(&criteria, &[], self.locale, self.date_system);
+        let formatted_number = parse_formatted_number_with_date_system(
+            &criteria,
+            &[],
+            self.locale,
+            self.date_system,
+            self.current_year(),
+        );
 
         match op {
             ">" | ">=" | "<" | "<=" => {

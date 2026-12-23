@@ -127,15 +127,15 @@ fn a_text_that_the_parsers_refuse_matches_as_literal_text() {
 #[test]
 fn the_public_criterion_reads_a_time_and_a_percent() {
     let en = get_locale("en").unwrap();
-    let time = Criterion::new(">=12:00", en, DateSystem::Date1900);
+    let time = Criterion::new(">=12:00", en, DateSystem::Date1900, None);
     assert!(time.matches(&CriteriaValue::Number(0.5)));
     assert!(time.matches(&CriteriaValue::Number(43832.0)));
     assert!(!time.matches(&CriteriaValue::Number(0.25)));
     assert!(!time.matches(&CriteriaValue::Text("12:00")));
-    let percent = Criterion::new("50%", en, DateSystem::Date1900);
+    let percent = Criterion::new("50%", en, DateSystem::Date1900, None);
     assert!(percent.matches(&CriteriaValue::Number(0.5)));
     assert!(!percent.matches(&CriteriaValue::Number(50.0)));
-    let literal = Criterion::new("abc%", en, DateSystem::Date1900);
+    let literal = Criterion::new("abc%", en, DateSystem::Date1900, None);
     assert!(literal.matches(&CriteriaValue::Text("ABC%")));
     assert!(!literal.matches(&CriteriaValue::Number(0.5)));
 }
@@ -144,10 +144,10 @@ fn the_public_criterion_reads_a_time_and_a_percent() {
 fn the_public_criterion_reads_a_date_and_time_in_the_date_system() {
     let en = get_locale("en").unwrap();
     // 2 January 2020 is the serial 43832 in the 1900 date system, and 42370 in the 1904 date system.
-    let date1900 = Criterion::new("1/2/2020 12:00", en, DateSystem::Date1900);
+    let date1900 = Criterion::new("1/2/2020 12:00", en, DateSystem::Date1900, None);
     assert!(date1900.matches(&CriteriaValue::Number(43832.5)));
     assert!(!date1900.matches(&CriteriaValue::Number(42370.5)));
-    let date1904 = Criterion::new("1/2/2020 12:00", en, DateSystem::Date1904);
+    let date1904 = Criterion::new("1/2/2020 12:00", en, DateSystem::Date1904, None);
     assert!(date1904.matches(&CriteriaValue::Number(42370.5)));
     assert!(!date1904.matches(&CriteriaValue::Number(43832.5)));
 }

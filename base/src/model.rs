@@ -2573,6 +2573,7 @@ impl<'a> Model<'a> {
                     &currencies,
                     self.locale,
                     self.date_system,
+                    self.current_year(),
                 ) {
                     if let Some(num_fmt) = number_format {
                         // Should not apply the format in the following cases:

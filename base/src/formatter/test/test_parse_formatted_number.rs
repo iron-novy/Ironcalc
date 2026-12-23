@@ -437,12 +437,13 @@ fn date_and_time_in_the_1904_date_system() {
             "1/2/2020 12:00",
             &["$"],
             locale,
-            DateSystem::Date1904
+            DateSystem::Date1904,
+            Some(2022)
         ),
         Ok((42370.5, Some("m/d/yyyy h:mm".to_string())))
     );
     assert_eq!(
-        parse_date_time("1/2/2020", locale, DateSystem::Date1900),
+        parse_date_time("1/2/2020", locale, DateSystem::Date1900, Some(2022)),
         Err("Not a valid date and time".to_string())
     );
 }
@@ -461,7 +462,12 @@ fn date_text_with_white_space() {
     assert_eq!(parse(" 2020-01-02 ", &["$"]), ok(43832.0, "yyyy-mm-dd"));
     assert_eq!(parse(" 2-Jan-2020 ", &["$"]), ok(43832.0, "d-mmm-yyyy"));
     assert_eq!(
-        parse_date(" 1/2/2020 ", get_default_locale(), DateSystem::Date1900),
+        parse_date(
+            " 1/2/2020 ",
+            get_default_locale(),
+            DateSystem::Date1900,
+            Some(2022)
+        ),
         Ok((43832, "m/d/yyyy".to_string()))
     );
 }
@@ -542,7 +548,12 @@ fn date_text_with_a_month_name_and_a_time() {
         ok(43832.5 + 0.5 / 86_400.0, "mmmm d, yyyy h:mm:ss.0")
     );
     assert_eq!(
-        parse_date_time("Jan 2, 2020", get_default_locale(), DateSystem::Date1900),
+        parse_date_time(
+            "Jan 2, 2020",
+            get_default_locale(),
+            DateSystem::Date1900,
+            Some(2022)
+        ),
         Err("Not a valid date and time".to_string())
     );
 }
@@ -553,8 +564,14 @@ fn date_text_with_a_month_name_in_the_1904_date_system() {
     let locale = get_default_locale();
     for text in ["2-Jan-2020", "Jan 2, 2020", " 1/2/2020 ", "2 January 2020"] {
         assert_eq!(
-            parse_formatted_number_with_date_system(text, &["$"], locale, DateSystem::Date1904)
-                .map(|(value, _)| value),
+            parse_formatted_number_with_date_system(
+                text,
+                &["$"],
+                locale,
+                DateSystem::Date1904,
+                Some(2022)
+            )
+            .map(|(value, _)| value),
             Ok(42370.0),
             "{text}"
         );
@@ -564,7 +581,8 @@ fn date_text_with_a_month_name_in_the_1904_date_system() {
             "Jan 2, 2020 12:00",
             &["$"],
             locale,
-            DateSystem::Date1904
+            DateSystem::Date1904,
+            Some(2022)
         ),
         ok(42370.5, "mmm d, yyyy h:mm")
     );
@@ -573,7 +591,8 @@ fn date_text_with_a_month_name_in_the_1904_date_system() {
         "Dec 31, 1903",
         &["$"],
         locale,
-        DateSystem::Date1904
+        DateSystem::Date1904,
+        Some(2022)
     )
     .is_err());
 }
@@ -596,9 +615,8 @@ fn date_text_with_a_month_name_errors() {
         "Jan 2 , 2020",
         "Jan, 2 2020",
         "Jan 2,",
-        "Jan 2",
+        // "Jan 2" and "2 Jan" are dates of the current year (see test_two_part_date.rs).
         "Jan",
-        "2 Jan",
         "2 Jan, 2020",
         "Foo 2, 2020",
         "2 Foo 2020",

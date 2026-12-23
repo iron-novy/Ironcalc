@@ -5,7 +5,7 @@ use crate::{
         token::Error,
         types::CellReferenceIndex,
     },
-    formatter::format::parse_formatted_number_with_date_system,
+    formatter::{dates::year_of_serial, format::parse_formatted_number_with_date_system},
     model::Model,
 };
 
@@ -56,6 +56,13 @@ pub(crate) fn array_node_to_string(node: &ArrayNode) -> Result<String, Error> {
 }
 
 impl<'a> Model<'a> {
+    /// IronXL: the year of the host clock at the time zone of the model, as `TODAY` reads it. The
+    /// text-to-number parse reads a date text without a year, such as `2-Jan`, in this year.
+    /// `None` when the clock is not a date.
+    pub(crate) fn current_year(&self) -> Option<i32> {
+        crate::tz::excel_serial_for_now(&self.tz).and_then(year_of_serial)
+    }
+
     pub(crate) fn cast_number(&self, s: &str) -> Option<f64> {
         match s.trim().parse::<f64>() {
             Ok(f) => Some(f),
@@ -71,6 +78,7 @@ impl<'a> Model<'a> {
                     &currencies,
                     self.locale,
                     self.date_system,
+                    self.current_year(),
                 ) {
                     return Some(v);
                 }

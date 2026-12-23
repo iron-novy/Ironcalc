@@ -133,7 +133,7 @@ fn a_text_without_an_operator_keeps_its_white_space() {
 
 #[test]
 fn the_public_criterion_reads_a_number_criterion() {
-    let criterion = Criterion::new("> 1000", en_locale(), DateSystem::Date1900);
+    let criterion = Criterion::new("> 1000", en_locale(), DateSystem::Date1900, None);
     assert!(criterion.matches(&CriteriaValue::Number(1200.5)));
     assert!(!criterion.matches(&CriteriaValue::Number(100.0)));
     assert!(!criterion.matches(&CriteriaValue::Text("n/a")));
@@ -144,22 +144,22 @@ fn the_public_criterion_reads_a_number_criterion() {
 #[test]
 fn the_public_criterion_reads_text_wildcards_errors_and_empty() {
     let en = en_locale();
-    let text = Criterion::new("N/A", en, DateSystem::Date1900);
+    let text = Criterion::new("N/A", en, DateSystem::Date1900, None);
     assert!(text.matches(&CriteriaValue::Text("n/a")));
     assert!(!text.matches(&CriteriaValue::Text("n/a2")));
-    let wildcard = Criterion::new("n*", en, DateSystem::Date1900);
+    let wildcard = Criterion::new("n*", en, DateSystem::Date1900, None);
     assert!(wildcard.matches(&CriteriaValue::Text("North")));
     assert!(!wildcard.matches(&CriteriaValue::Text("south")));
-    let escaped = Criterion::new("~*", en, DateSystem::Date1900);
+    let escaped = Criterion::new("~*", en, DateSystem::Date1900, None);
     assert!(escaped.matches(&CriteriaValue::Text("*")));
     assert!(!escaped.matches(&CriteriaValue::Text("x")));
-    let error = Criterion::new("#DIV/0!", en, DateSystem::Date1900);
+    let error = Criterion::new("#DIV/0!", en, DateSystem::Date1900, None);
     assert!(error.matches(&CriteriaValue::Error(Error::DIV)));
     assert!(!error.matches(&CriteriaValue::Error(Error::NA)));
-    let empty = Criterion::new("", en, DateSystem::Date1900);
+    let empty = Criterion::new("", en, DateSystem::Date1900, None);
     assert!(empty.matches(&CriteriaValue::Empty));
     assert!(!empty.matches(&CriteriaValue::Number(0.0)));
-    let not_empty = Criterion::new("<>", en, DateSystem::Date1900);
+    let not_empty = Criterion::new("<>", en, DateSystem::Date1900, None);
     assert!(not_empty.matches(&CriteriaValue::Number(0.0)));
     assert!(!not_empty.matches(&CriteriaValue::Empty));
 }
@@ -168,10 +168,10 @@ fn the_public_criterion_reads_text_wildcards_errors_and_empty() {
 fn the_public_criterion_reads_a_date_in_the_date_system() {
     let en = en_locale();
     // 2 January 2024 is the serial 45293 in the 1900 date system, and 43831 in the 1904 date system.
-    let date1900 = Criterion::new("> 1/1/2024", en, DateSystem::Date1900);
+    let date1900 = Criterion::new("> 1/1/2024", en, DateSystem::Date1900, None);
     assert!(date1900.matches(&CriteriaValue::Number(45293.0)));
     assert!(!date1900.matches(&CriteriaValue::Number(43831.0)));
-    let date1904 = Criterion::new("> 1/1/2024", en, DateSystem::Date1904);
+    let date1904 = Criterion::new("> 1/1/2024", en, DateSystem::Date1904, None);
     assert!(date1904.matches(&CriteriaValue::Number(43831.0)));
     assert!(!date1904.matches(&CriteriaValue::Number(43830.0)));
 }
