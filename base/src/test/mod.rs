@@ -2,6 +2,7 @@ mod conditional_formatting;
 mod test_a_functions_one_cell_reference;
 mod test_actions;
 mod test_arabic_roman;
+mod test_array_operator_text_cast;
 mod test_binary_search;
 mod test_ceiling_floor;
 mod test_cell;
