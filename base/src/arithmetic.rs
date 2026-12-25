@@ -23,21 +23,21 @@ pub(crate) fn bcast_idx(len: usize, i: usize) -> Option<usize> {
     }
 }
 
-/// Unify how we map booleans/strings to f64
-fn to_f64(value: &ArrayNode) -> Result<f64, Error> {
-    match value {
-        ArrayNode::Number(f) => Ok(*f),
-        ArrayNode::Boolean(b) => Ok(if *b { 1.0 } else { 0.0 }),
-        ArrayNode::String(s) => match s.parse::<f64>() {
-            Ok(f) => Ok(f),
-            Err(_) => Err(Error::VALUE),
-        },
-        ArrayNode::Error(err) => Err(err.clone()),
-        ArrayNode::Empty => Ok(0.0),
-    }
-}
-
 impl<'a> Model<'a> {
+    /// IronXL: the number of one element of an array or a range for an arithmetic or unary
+    /// operator. A text uses the scalar text-to-number cast [`Model::cast_number`], as in Excel,
+    /// so `{"1/2/2020"}+0` gives 43832 and `{"12:00"}+0` gives 0.5. A text that does not read as a
+    /// number gives `#VALUE!`.
+    fn array_node_number(&self, value: &ArrayNode) -> Result<f64, Error> {
+        match value {
+            ArrayNode::Number(f) => Ok(*f),
+            ArrayNode::Boolean(b) => Ok(if *b { 1.0 } else { 0.0 }),
+            ArrayNode::String(s) => self.cast_number(s).ok_or(Error::VALUE),
+            ArrayNode::Error(err) => Err(err.clone()),
+            ArrayNode::Empty => Ok(0.0),
+        }
+    }
+
     /// Applies `op` element‐wise for arrays/numbers.
     pub(crate) fn handle_arithmetic(
         &mut self,
@@ -89,7 +89,7 @@ impl<'a> Model<'a> {
                 for row in a2 {
                     let mut data_row = Vec::new();
                     for node in row {
-                        match to_f64(&node) {
+                        match self.array_node_number(&node) {
                             Ok(f2) => match op(f1, f2) {
                                 Ok(x) => data_row.push(ArrayNode::Number(x)),
                                 Err(Error::DIV) => data_row.push(ArrayNode::Error(Error::DIV)),
@@ -112,7 +112,7 @@ impl<'a> Model<'a> {
                 for row in a1 {
                     let mut data_row = Vec::new();
                     for node in row {
-                        match to_f64(&node) {
+                        match self.array_node_number(&node) {
                             Ok(f1) => match op(f1, f2) {
                                 Ok(x) => data_row.push(ArrayNode::Number(x)),
                                 Err(Error::DIV) => data_row.push(ArrayNode::Error(Error::DIV)),
@@ -149,17 +149,21 @@ impl<'a> Model<'a> {
                         let val2 = row2.and_then(|r| bcast_idx(m2, j).and_then(|cj| r.get(cj)));
 
                         match (val1, val2) {
-                            (Some(v1), Some(v2)) => match (to_f64(v1), to_f64(v2)) {
-                                (Ok(f1), Ok(f2)) => match op(f1, f2) {
-                                    Ok(x) => data_row.push(ArrayNode::Number(x)),
-                                    Err(Error::DIV) => data_row.push(ArrayNode::Error(Error::DIV)),
-                                    Err(Error::VALUE) => {
-                                        data_row.push(ArrayNode::Error(Error::VALUE))
-                                    }
-                                    Err(e) => data_row.push(ArrayNode::Error(e)),
-                                },
-                                (Err(e), _) | (_, Err(e)) => data_row.push(ArrayNode::Error(e)),
-                            },
+                            (Some(v1), Some(v2)) => {
+                                match (self.array_node_number(v1), self.array_node_number(v2)) {
+                                    (Ok(f1), Ok(f2)) => match op(f1, f2) {
+                                        Ok(x) => data_row.push(ArrayNode::Number(x)),
+                                        Err(Error::DIV) => {
+                                            data_row.push(ArrayNode::Error(Error::DIV))
+                                        }
+                                        Err(Error::VALUE) => {
+                                            data_row.push(ArrayNode::Error(Error::VALUE))
+                                        }
+                                        Err(e) => data_row.push(ArrayNode::Error(e)),
+                                    },
+                                    (Err(e), _) | (_, Err(e)) => data_row.push(ArrayNode::Error(e)),
+                                }
+                            }
                             // Mismatched dimensions => #VALUE!
                             _ => data_row.push(ArrayNode::Error(Error::VALUE)),
                         }
@@ -187,7 +191,7 @@ impl<'a> Model<'a> {
                     .iter()
                     .map(|row| {
                         row.iter()
-                            .map(|node| match to_f64(node) {
+                            .map(|node| match self.array_node_number(node) {
                                 Ok(f) => ArrayNode::Number(op(f)),
                                 Err(error) => ArrayNode::Error(error),
                             })
