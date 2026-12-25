@@ -57,6 +57,39 @@ fn point_without_digits_after_it_stays() {
 }
 
 #[test]
+fn point_before_question_marks_without_digits_stays() {
+    assert_texts(&[
+        (5.0, "0.?", "5. "),
+        (5.0, "0.??", "5.  "),
+        (0.0, "#.?", ". "),
+        (-5.0, "0.?", "-5. "),
+        (0.05, "0.?%", "5. %"),
+        (5.0, "0.?E+0", "5. E+0"),
+        (5.0, "0.?#", "5. "),
+        (-5.0, "0.?;(0.?)", "(5. )"),
+    ]);
+}
+
+#[test]
+fn point_before_question_marks_with_digits_does_not_change() {
+    assert_texts(&[
+        (5.3, "0.?", "5.3"),
+        (5.5, "0.??", "5.5 "),
+        (5.0, "0.#?", "5. "),
+        (5.0, "0.0?", "5.0 "),
+        (0.5, ".?", ".5"),
+    ]);
+}
+
+#[test]
+fn point_before_question_marks_uses_the_decimal_separator_of_the_locale() {
+    let locale = get_locale("de").unwrap();
+    let formatted = format_number(5.0, "0.?", locale);
+    assert_eq!(formatted.text, "5, ");
+    assert_eq!(formatted.error, None);
+}
+
+#[test]
 fn point_without_digits_is_text() {
     assert_texts(&[(5.0, "\"a\".", "a.")]);
 }

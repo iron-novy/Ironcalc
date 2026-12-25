@@ -41,6 +41,17 @@ fn text_keeps_a_point_without_digits_after_it() {
 }
 
 #[test]
+fn text_keeps_a_point_before_question_marks_without_digits() {
+    assert_results(&[
+        ("=TEXT(5,\"0.?\")", "5. "),
+        ("=TEXT(0,\"#.?\")", ". "),
+        ("=TEXT(-5,\"0.?\")", "-5. "),
+        ("=TEXT(5.3,\"0.?\")", "5.3"),
+        ("=INDEX(TEXT({5,5.3},\"0.?\"),1,1)", "5. "),
+    ]);
+}
+
+#[test]
 fn text_shows_the_exponent_of_excel() {
     assert_results(&[
         ("=TEXT(1234,\".0E+0\")", ".1E+4"),
