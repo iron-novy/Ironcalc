@@ -9,6 +9,7 @@ mod test_locale_tags;
 mod test_negative_sign;
 mod test_number_with_text_section;
 mod test_parse_formatted_number;
+mod test_percent_scale;
 mod test_point_codes;
 mod test_scientific;
 mod test_special_dollar;
