@@ -4,6 +4,7 @@ mod test_de_examples;
 mod test_en_examples;
 mod test_fr_examples;
 mod test_general;
+mod test_iso_date_white_space;
 mod test_letter_case;
 mod test_locale_tags;
 mod test_negative_sign;

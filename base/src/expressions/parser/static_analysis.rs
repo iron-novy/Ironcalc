@@ -606,11 +606,13 @@ fn args_signature_sumif_spill(arg_count: usize) -> Vec<Signature> {
 }
 
 // 1 or none scalars
+/// IronXL: the argument of SHEET is a reference, as the argument of ROWS is. So a legacy formula,
+/// such as `=SHEET(Table1[])` in a loaded xlsx, gets no implicit intersection.
 fn args_signature_sheet(arg_count: usize) -> Vec<Signature> {
     if arg_count == 0 {
         vec![]
     } else if arg_count == 1 {
-        vec![Signature::Scalar]
+        vec![Signature::Vector]
     } else {
         vec![Signature::Error; arg_count]
     }

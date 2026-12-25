@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::expressions::parser::static_analysis::add_implicit_intersection;
 use crate::expressions::parser::tests::utils::{new_parser, to_english_localized_string};
 use crate::expressions::types::CellReferenceRC;
 use crate::expressions::utils::{number_to_column, parse_reference_a1};
@@ -133,4 +134,32 @@ fn this_row_outside_the_body_rows_parses_to_value() {
     };
     let t = parser.parse("tblIncome[@Jan]", &cell_reference);
     assert_eq!(to_english_localized_string(&t, &cell_reference), "$A$3");
+}
+
+#[test]
+fn sheet_of_a_table_gets_no_implicit_intersection() {
+    let worksheets = vec!["Sheet One".to_string(), "Second Sheet".to_string()];
+    let column_names = ["Jan", "Feb", "Mar", "Apr", "Dec", "Year"];
+    let tables = create_test_table("tblIncome", &column_names, "A1", 3);
+    let mut parser = new_parser(worksheets, vec![], tables);
+    // A legacy formula in 'Second Sheet'!A5, as the load of an xlsx file reads it
+    let cell_reference = CellReferenceRC {
+        sheet: "Second Sheet".to_string(),
+        row: 5,
+        column: 1,
+    };
+    let cases = [
+        ("SHEET(tblIncome[])", "SHEET('Sheet One'!$A$2:$G$3)"),
+        ("SHEET(tblIncome[Jan])", "SHEET('Sheet One'!$A$2:$A$3)"),
+        ("SHEET(A1:B2)", "SHEET(A1:B2)"),
+        ("SHEET(A1)", "SHEET(A1)"),
+        ("SHEET()", "SHEET()"),
+        // A scalar argument keeps the implicit intersection
+        ("SIN(tblIncome[Jan])", "SIN(@'Sheet One'!$A$2:$A$3)"),
+    ];
+    for (formula, expected) in cases {
+        let mut t = parser.parse(formula, &cell_reference);
+        add_implicit_intersection(&mut t, true);
+        assert_eq!(to_english_localized_string(&t, &cell_reference), expected);
+    }
 }

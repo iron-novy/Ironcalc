@@ -5,7 +5,10 @@ use crate::{
         token::Error,
         types::CellReferenceIndex,
     },
-    formatter::{dates::year_of_serial, format::parse_formatted_number_with_date_system},
+    formatter::{
+        dates::year_of_serial,
+        format::{is_iso_date_with_outer_white_space, parse_formatted_number_with_date_system},
+    },
     model::Model,
 };
 
@@ -67,6 +70,10 @@ impl<'a> Model<'a> {
         match s.trim().parse::<f64>() {
             Ok(f) => Some(f),
             _ => {
+                // IronXL: Excel refuses an ISO date text with outer white space in this cast.
+                if is_iso_date_with_outer_white_space(s, self.locale, self.date_system) {
+                    return None;
+                }
                 let currency = &self.locale.currency.symbol;
                 let mut currencies = vec!["$", "€"];
                 if !currencies.iter().any(|e| *e == currency) {
