@@ -4,6 +4,7 @@ mod test_actions;
 mod test_arabic_roman;
 mod test_array_operator_text_cast;
 mod test_binary_search;
+mod test_cast_iso_date_white_space;
 mod test_ceiling_floor;
 mod test_cell;
 mod test_cell_clear_contents;

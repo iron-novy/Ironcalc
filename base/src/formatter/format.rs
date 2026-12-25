@@ -1286,6 +1286,23 @@ pub(crate) fn parse_date(
     }
 }
 
+/// IronXL: tells whether `value` is an ISO date text `yyyy-mm-dd` with white space before or after
+/// it, such as `" 2024-01-10 "`. The text-to-number cast of an operator or a number argument
+/// refuses such a text, as Excel does: `=INT(" 2024-01-10 ")` gives `#VALUE!`. `VALUE` and the
+/// other readers of a date text do not call this function, so `=VALUE(" 2020-01-02 ")` reads it.
+pub(crate) fn is_iso_date_with_outer_white_space(
+    value: &str,
+    locale: &Locale,
+    date_system: DateSystem,
+) -> bool {
+    let trimmed = value.trim();
+    trimmed.len() != value.len()
+        && matches!(
+            parse_date(trimmed, locale, date_system, None),
+            Ok((_, format)) if format == "yyyy-mm-dd"
+        )
+}
+
 /// IronXL: reads a long date text with a month name, as Excel does, such as `Jan 2, 2020` or
 /// `2 January 2020`. Gives the date serial number and the date format.
 ///
