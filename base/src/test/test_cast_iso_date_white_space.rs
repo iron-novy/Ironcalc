@@ -55,3 +55,18 @@ fn other_texts_keep_their_cast() {
         ("=\" 2020-01-02 12:00 \"+0", "43832.5"),
     ]);
 }
+
+#[test]
+fn text_of_an_iso_date_text_with_outer_white_space_keeps_the_text() {
+    // TEXT formats only a text that the cast reads as a number; other text stays unchanged.
+    assert_results(&[
+        ("=TEXT(\" 2024-01-10 \",\"0\")", " 2024-01-10 "),
+        ("=TEXT(\" 2024-01-10\",\"0\")", " 2024-01-10"),
+        ("=TEXT(\"2024-01-10 \",\"yyyy-mm-dd\")", "2024-01-10 "),
+        ("=TEXT(Z1,\"0\")", " 2024-01-10 "),
+        ("=INDEX(TEXT({\" 2024-01-10 \"},\"0\"),1,1)", " 2024-01-10 "),
+        ("=TEXT(\"2024-01-10\",\"0\")", "45301"),
+        ("=TEXT(\" 1/2/2020 \",\"0\")", "43832"),
+        ("=TEXT(VALUE(\" 2024-01-10 \"),\"0\")", "45301"),
+    ]);
+}
