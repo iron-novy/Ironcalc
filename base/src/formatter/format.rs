@@ -929,7 +929,13 @@ fn format_number_with_general(
                                     text = format!("{text}0");
                                 }
                             } else if digit.kind == '?' {
-                                text = format!("{text} ");
+                                // IronXL: the point shows before the space of the first '?' with no
+                                // digit, as Excel shows 5 with `0.?` as `5. `.
+                                if needs_period {
+                                    text = format!("{text}{} ", decimal_separator);
+                                } else {
+                                    text = format!("{text} ");
+                                }
                             } else if digit.kind == '#' && needs_period {
                                 // FIXME: This is what Excel does, but it transforms "3" into "3."
                                 text = format!("{text}{}", decimal_separator);
