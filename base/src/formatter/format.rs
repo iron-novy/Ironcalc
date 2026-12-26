@@ -3,7 +3,7 @@ use chrono::Datelike;
 use crate::{locale::Locale, number_format::to_precision};
 
 use super::{
-    dates::{date_of_serial, date_to_serial_number, weekday_of_serial, DateSystem},
+    dates::{date_of_serial, date_text_serial, weekday_of_serial, DateSystem},
     lexer::{Lexer, Token},
     parser::{ParsePart, Parser, TextToken},
 };
@@ -1217,12 +1217,7 @@ fn parse_two_part_date(
     let error = || "Not a valid date".to_string();
     // A date outside the dates of the date system, such as `Jan 1899`, is not a date.
     let serial = |day: u32, month: u32, year: i32| {
-        date_to_serial_number(day, month, year, date_system)
-            .ok()
-            .filter(|serial| {
-                (date_system.minimum_serial()..=date_system.maximum_serial()).contains(serial)
-            })
-            .ok_or_else(error)
+        date_text_serial(day, month, year, date_system).map_err(|_| error())
     };
     if !is_digits(second) {
         // A day and a month name, such as `2-Jan`.
@@ -1346,7 +1341,7 @@ pub(crate) fn parse_date(
     let (day, day_format) = parse_day(day_str)?;
     let (month, month_format) = parse_month(month_str, locale)?;
     let (year, year_format) = parse_year(year_str)?;
-    let serial_number = match date_to_serial_number(day, month, year, date_system) {
+    let serial_number = match date_text_serial(day, month, year, date_system) {
         Ok(n) => n,
         Err(_) => return Err("Not a valid date".to_string()),
     };
@@ -1426,8 +1421,7 @@ pub(crate) fn parse_long_date(
         };
     let (day, day_format) = parse_day(day_str)?;
     let (year, year_format) = parse_year(year_str)?;
-    let serial_number =
-        date_to_serial_number(day, month, year, date_system).map_err(|_| error())?;
+    let serial_number = date_text_serial(day, month, year, date_system).map_err(|_| error())?;
     let format = match day_separator {
         Some(day_separator) => format!("{month_format} {day_format}{day_separator} {year_format}"),
         None => format!("{day_format} {month_format} {year_format}"),
