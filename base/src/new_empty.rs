@@ -2,6 +2,7 @@ use chrono::DateTime;
 
 use std::collections::{HashMap, HashSet};
 
+use crate::case_fold::same_folded;
 use crate::formatter::dates::DateSystem;
 use crate::{
     calc_result::Range,
@@ -261,14 +262,13 @@ impl<'a> Model<'a> {
     pub fn new_sheet(&mut self) -> (String, u32) {
         // First we find a name
         let base_name = self.get_sheet_name();
-        let base_name_uppercase = base_name.to_uppercase();
         let mut index = 1;
+        // IronXL: sheet names match by the simple case fold, as in Excel.
         while self
             .workbook
             .get_worksheet_names()
             .iter()
-            .map(|s| s.to_uppercase())
-            .any(|x| x == format!("{base_name_uppercase}{index}"))
+            .any(|name| same_folded(name, &format!("{base_name}{index}")))
         {
             index += 1;
         }
@@ -294,12 +294,12 @@ impl<'a> Model<'a> {
         if !is_valid_sheet_name(sheet_name) {
             return Err(format!("Invalid name for a sheet: '{sheet_name}'"));
         }
+        // IronXL: sheet names match by the simple case fold, as in Excel.
         if self
             .workbook
             .get_worksheet_names()
             .iter()
-            .map(|s| s.to_uppercase())
-            .any(|x| x == sheet_name.to_uppercase())
+            .any(|name| same_folded(name, sheet_name))
         {
             return Err("A worksheet already exists with that name".to_string());
         }
@@ -359,12 +359,7 @@ impl<'a> Model<'a> {
         // room — and we still validate every candidate before accepting it,
         // since we insert the worksheet directly without going through
         // `insert_sheet`.
-        let existing_names: Vec<String> = self
-            .workbook
-            .get_worksheet_names()
-            .iter()
-            .map(|s| s.to_uppercase())
-            .collect();
+        let existing_names: Vec<String> = self.workbook.get_worksheet_names();
         const MAX_SHEET_NAME_LEN: usize = 31;
         let mut index = 1;
         let new_name = loop {
@@ -382,7 +377,10 @@ impl<'a> Model<'a> {
             };
             let candidate = format!("{base}{suffix}");
             if is_valid_sheet_name(&candidate)
-                && !existing_names.contains(&candidate.to_uppercase())
+                // IronXL: sheet names match by the simple case fold, as in Excel.
+                && !existing_names
+                    .iter()
+                    .any(|name| same_folded(name, &candidate))
             {
                 break candidate;
             }
