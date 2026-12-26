@@ -375,7 +375,7 @@ pub fn format_text(value: &str, format: &str) -> Option<String> {
     if parser.parts.len() == 1 && !p.tokens.iter().any(|t| matches!(t, TextToken::Raw)) {
         return None;
     }
-    let mut text = p.currency.map(String::from).unwrap_or_default();
+    let mut text = String::new();
     for token in &p.tokens {
         match token {
             TextToken::Literal(c) => text.push(*c),
@@ -832,9 +832,6 @@ fn format_number_with_general(
         }
         ParsePart::Number(p) => {
             let mut text = "".to_string();
-            if let Some(c) = p.currency {
-                text = format!("{c}");
-            }
             let tokens = &p.tokens;
             // IronXL: a section with no digit placeholder, such as `@`, does not round the value.
             let has_digits = p.digit_count > 0 || p.precision > 0 || p.is_scientific;

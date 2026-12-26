@@ -1,4 +1,5 @@
 mod test_condition;
+mod test_currency_tags;
 mod test_date_leading_white_space;
 mod test_dates;
 mod test_de_examples;

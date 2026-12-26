@@ -56,7 +56,6 @@ pub struct NumberPart {
     pub is_scientific: bool,
     pub scientific_minus: bool,
     pub exponent_digit_count: i32,
-    pub currency: Option<char>,
 }
 
 pub struct DatePart {
@@ -202,16 +201,11 @@ impl Parser {
         let mut exponent_digit_count = 0;
         let mut number = NumberState::Integer;
         let mut index = 0;
-        let mut currency = None;
         let mut is_time = false;
         // IronXL: the count of tokens before `General`, and whether each other token of the section
         // is a literal part that can go with `General`.
         let mut general_at = None;
         let mut only_literals = true;
-        // IronXL: the symbol of each currency tag, the count of tokens before it, and whether it
-        // goes before `General`. A General section shows the symbol in its place, as Excel shows
-        // 5 with `[$€]General` as `€5`.
-        let mut currency_symbols = vec![];
 
         while token != Token::EOF && token != Token::Separator {
             let mut next_token = self.lexer.next_token();
@@ -290,9 +284,10 @@ impl Parser {
                 Token::Condition(cmp, value) => {
                     condition = Some((cmp, value));
                 }
-                Token::Currency(c) => {
-                    currency = Some(c);
-                    currency_symbols.push((tokens.len(), c, general_at.is_none()));
+                Token::Currency(symbol) => {
+                    // IronXL: the symbol of a currency tag shows in its place, as text. Excel shows
+                    // 5 with `[$€]General` as `€5` and 1234.5 with `#,##0.00 [$€-1]` as `1,234.50 €`.
+                    tokens.push(TextToken::Text(symbol));
                 }
                 Token::QuestionMark => {
                     tokens.push(TextToken::Digit(Digit {
@@ -481,15 +476,6 @@ impl Parser {
             if !only_literals {
                 return ParsePart::Error(ErrorPart {});
             }
-            let mut at = at;
-            for (count, (position, symbol, before_general)) in
-                currency_symbols.into_iter().enumerate()
-            {
-                tokens.insert(position + count, TextToken::Literal(symbol));
-                if before_general {
-                    at += 1;
-                }
-            }
             let after = tokens.split_off(at);
             return ParsePart::General(GeneralPart {
                 before: tokens,
@@ -518,7 +504,6 @@ impl Parser {
                 is_scientific,
                 scientific_minus,
                 exponent_digit_count,
-                currency,
             })
         }
     }
