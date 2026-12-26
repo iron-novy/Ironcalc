@@ -13,6 +13,7 @@ mod test_parse_formatted_number;
 mod test_percent_scale;
 mod test_point_codes;
 mod test_scientific;
+mod test_section_condition;
 mod test_special_dollar;
 mod test_text_section;
 mod test_time;
