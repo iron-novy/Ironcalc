@@ -1,4 +1,5 @@
 mod test_condition;
+mod test_currency_tags;
 mod test_dates;
 mod test_de_examples;
 mod test_en_examples;
@@ -13,6 +14,7 @@ mod test_parse_formatted_number;
 mod test_percent_scale;
 mod test_point_codes;
 mod test_scientific;
+mod test_section_condition;
 mod test_special_dollar;
 mod test_text_section;
 mod test_time;

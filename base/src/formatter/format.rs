@@ -375,7 +375,7 @@ pub fn format_text(value: &str, format: &str) -> Option<String> {
     if parser.parts.len() == 1 && !p.tokens.iter().any(|t| matches!(t, TextToken::Raw)) {
         return None;
     }
-    let mut text = p.currency.map(String::from).unwrap_or_default();
+    let mut text = String::new();
     for token in &p.tokens {
         match token {
             TextToken::Literal(c) => text.push(*c),
@@ -446,6 +446,53 @@ fn has_raw(part: &ParsePart) -> bool {
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
 }
 
+/// IronXL: the section of `parts` for `value`, the value that the section shows, and true when the
+/// section is the only section for a number, as Excel picks them. A number does not use a section
+/// with `@`, nor the fourth section, so the only number section of `0.00;@` serves every number and
+/// keeps the sign. A code with only `@` sections uses its first section for every number, and the
+/// value keeps its sign, so -1.5 with `@;@` shows `-1.5` on the cell path. With no
+/// condition, a positive number uses the first section, a negative number the second with its
+/// absolute value, and zero the third; with two sections, zero uses the first. A condition such as
+/// `[>=1000]` picks the first or the second section when it holds, else the next section. In a
+/// code with a condition, the first and the second section show the absolute value, also when the
+/// code has one section, and the third section shows the value with its sign, as Excel 16.0 shows
+/// -5 with `[<0]"n"0;0` as `n5` and -1 with `[<-2]"lo";[>2]"hi";0` as `-1`. A first or second
+/// section without a condition holds for a value of zero or above, and for a negative value; the
+/// second holds for every value when no section follows. None when no section applies, as for 2
+/// with `[>3]0;[>10]0`.
+fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, bool)> {
+    let mut numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
+    if numbers.is_empty() {
+        numbers = parts.iter().take(1).collect();
+    }
+    let holds = |part: &ParsePart| {
+        part.condition()
+            .map(|(compare, limit)| compare.holds(value, *limit))
+    };
+    match numbers[..] {
+        [first, second, ref rest @ ..] => match (holds(first), holds(second)) {
+            (None, None) if value > 0.0 || (value == 0.0 && rest.is_empty()) => {
+                Some((first, value, false))
+            }
+            (None, None) if value < 0.0 => Some((second, -value, false)),
+            (None, None) => rest.first().map(|third| (*third, 0.0, false)),
+            (first_holds, second_holds) => {
+                if first_holds.unwrap_or(value >= 0.0) {
+                    Some((first, value.abs(), false))
+                } else if second_holds.unwrap_or(rest.is_empty() || value < 0.0) {
+                    Some((second, value.abs(), false))
+                } else {
+                    rest.first().map(|third| (*third, value, false))
+                }
+            }
+        },
+        // One section with a condition shows the absolute value.
+        [only] if holds(only).is_some() => Some((only, value.abs(), false)),
+        // One section serves every number.
+        _ => Some((numbers[0], value, true)),
+    }
+}
+
 /// IronXL: formats a number; `general` gives the text of a General section. With
 /// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`.
 fn format_number_with_general(
@@ -470,7 +517,6 @@ fn format_number_with_general(
     // When you skip code sections in your number format,
     // you must include a semicolon for each of the missing sections of code.
     // You can use the ampersand (&) text operator to join, or concatenate, two values.
-    let mut value = value_original;
     // IronXL: an empty code has no section and shows the empty text, as Excel does.
     if parts.is_empty() {
         return Formatted {
@@ -495,38 +541,16 @@ fn format_number_with_general(
             error: Some("Only text sections".to_owned()),
         };
     }
-    // IronXL: a number does not use a section with `@`, nor the fourth section, as Excel does. So
-    // the only number section of `0.00;@` serves every number and keeps the sign. On the cell
-    // path, a code with only `@` sections uses its first section for every number, and the value
-    // keeps its sign, so -1.5 with `@;@` shows `-1.5`, the General text of the IronXL display
-    // text for a code that Excel refuses.
-    let mut numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
-    if numbers.is_empty() {
-        numbers = parts.iter().take(1).collect();
-    }
-    let part = match numbers[..] {
-        [first, second] => {
-            if value >= 0.0 {
-                first
-            } else {
-                value = -value;
-                second
-            }
-        }
-        [first, second, third] => {
-            if value > 0.0 {
-                first
-            } else if value < 0.0 {
-                value = -value;
-                second
-            } else {
-                value = 0.0;
-                third
-            }
-        }
-        // One section serves every number.
-        _ => numbers[0],
+    // IronXL: a condition picks the section, as `number_section` tells. When no section applies to
+    // the value, the code cannot show it.
+    let Some((part, shown, only)) = number_section(&parts, value_original) else {
+        return Formatted {
+            text: "#VALUE!".to_owned(),
+            color: None,
+            error: Some("No section for the value".to_owned()),
+        };
     };
+    let mut value = shown;
     match part {
         ParsePart::Error(..) => Formatted {
             text: "#VALUE!".to_owned(),
@@ -853,9 +877,6 @@ fn format_number_with_general(
         }
         ParsePart::Number(p) => {
             let mut text = "".to_string();
-            if let Some(c) = p.currency {
-                text = format!("{c}");
-            }
             let tokens = &p.tokens;
             // IronXL: a section with no digit placeholder, such as `@`, does not round the value.
             let has_digits = p.digit_count > 0 || p.precision > 0 || p.is_scientific;
@@ -1112,6 +1133,13 @@ fn format_number_with_general(
                     TextToken::ElapsedSecondPadded => {}
                     TextToken::SecondDecimals(_) => {}
                 }
+            }
+            // IronXL: the only section of a code serves every number. A negative value shows `-`
+            // before the text of that section when it has no digit placeholder and no `@`, as
+            // Excel shows -1 with `"Yes"` as `-Yes`.
+            let has_raw = tokens.iter().any(|t| matches!(t, TextToken::Raw));
+            if only && !has_digits && !has_raw && unscaled < 0.0 {
+                text = format!("-{text}");
             }
             Formatted {
                 text,
