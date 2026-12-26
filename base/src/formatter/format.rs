@@ -1300,10 +1300,7 @@ fn parse_month_and_day(
     let (day, _) = parse_day(day_str)?;
     let (month, _) = parse_month(month_str, locale)?;
     let year = current_year.ok_or_else(error)?;
-    let serial = date_to_serial_number(day, month, year, date_system).map_err(|_| error())?;
-    if !(date_system.minimum_serial()..=date_system.maximum_serial()).contains(&serial) {
-        return Err(error());
-    }
+    let serial = date_text_serial(day, month, year, date_system).map_err(|_| error())?;
     Ok((serial, "d-mmm".to_string()))
 }
 

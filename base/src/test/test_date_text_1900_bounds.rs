@@ -37,6 +37,8 @@ fn datevalue_of_a_date_text_before_1900_gives_value_error() {
         ("=DATEVALUE(\"1899-12-31\")", "#VALUE!"),
         ("=DATEVALUE(\"12/31/1899 12:00\")", "#VALUE!"),
         ("=DATEVALUE(\"31 Dec 1899\")", "#VALUE!"),
+        // A month name and a year, without a day.
+        ("=DATEVALUE(\"Dec-1899\")", "#VALUE!"),
         ("=YEAR(\"12/31/1899\")", "#VALUE!"),
     ]);
 }
@@ -51,6 +53,8 @@ fn cast_of_a_date_text_before_1900_gives_value_error() {
         ("=SUM(VALUE({\"12/31/1899\"}))", "#VALUE!"),
         ("=\"1899-12-31\"+0", "#VALUE!"),
         ("=VALUE(\"31-Dec-1899\")", "#VALUE!"),
+        // A month name and a year, without a day.
+        ("=VALUE(\"Jan 1899\")", "#VALUE!"),
         // The criterion is not a date, so it does not match the number 0. It matches the text.
         ("=COUNTIF(B1,\"12/31/1899\")", "0"),
         ("=COUNTIF(B2,\"12/31/1899\")", "1"),
@@ -98,6 +102,8 @@ fn dates_near_the_bounds_and_the_date_functions_keep_their_results() {
         ("=VALUE(\"2/28/1900\")", "59"),
         ("=DATEVALUE(\"3/1/1900\")", "61"),
         ("=VALUE(\"3/1/1900\")", "61"),
+        ("=VALUE(\"Jan 1900\")", "1"),
+        ("=VALUE(\"Feb 1900\")", "32"),
         ("=DATEVALUE(\"12/31/9999\")", "2958465"),
         ("=VALUE(\"12/31/9999\")", "2958465"),
         ("=DATEVALUE(\"Feb 29, 1901\")", "#VALUE!"),
