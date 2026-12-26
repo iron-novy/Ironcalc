@@ -10,7 +10,7 @@ pub struct Lexer {
 pub enum Token {
     Color(i32),              // [Red] or [Color 23]
     Condition(Compare, f64), // [<=100] (Comparator, number)
-    Currency(char),          // [$€] ($ currency symbol)
+    Currency(String),        // [$€] or [$USD] (IronXL: the whole currency symbol)
     Literal(char), // €, $, (, ), /, :, +, -, ^, ', {, }, <, =, !, ~, > and space or escaped \X
     Spacer(char),  // *X
     Ghost(char),   // _X
@@ -415,8 +415,18 @@ impl Lexer {
                             //  * hex LCID (old format)
                             //      Like [$$-409] (=1033 for en-US) or
                             //           [$$-40C] (=1036 for fr-FR)
+                            // IronXL: the symbol is each character up to `-` or `]`, so `[$USD]`
+                            // and `[$US$-409]` keep their whole symbol, as Excel shows them.
                             self.read_next_char();
-                            if let Some(currency) = self.read_next_char() {
+                            let mut currency = String::new();
+                            while let Some(c) = self.peek_char() {
+                                if c == '-' || c == ']' {
+                                    break;
+                                }
+                                currency.push(c);
+                                self.read_next_char();
+                            }
+                            if !currency.is_empty() {
                                 // ignore the locale part for now, just check if it ends with ']'
                                 if Some('-') == self.peek_char() {
                                     self.read_next_char();
