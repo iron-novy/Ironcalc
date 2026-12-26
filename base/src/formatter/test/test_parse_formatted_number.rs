@@ -413,6 +413,11 @@ fn date_and_time() {
         parse_de("2.1.2020 12:00", &["€"]),
         Ok((43832.5, Some("d.m.yyyy h:mm".to_string())))
     );
+    // IronXL: a month and day number then a time is in the current year, as `2-Jan 12:00` is.
+    assert_eq!(
+        parse("1/2 12:00", &["$"]),
+        Ok((44563.5, Some("d-mmm h:mm".to_string())))
+    );
     for text in [
         "1/2/2020 12:60",
         "1/2/2020 abc",
@@ -421,7 +426,6 @@ fn date_and_time() {
         "abc 12:00",
         "12:00 1/2/2020",
         "1/2/2020 12:00 1",
-        "1/2 12:00",
         "1/2/2020T12:00",
     ] {
         assert!(parse(text, &["$"]).is_err(), "{text}");

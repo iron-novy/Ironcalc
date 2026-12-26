@@ -22,7 +22,10 @@ fn finds_a_date_or_time_text_with_leading_white_space() {
     assert!(check(" 1/10/2024"));
     assert!(check(" Jan 10, 2024"));
     assert!(check(" 10 January 2024"));
-    assert!(check(" 2-Jan"));
+    assert!(check(" 1/2"));
+    assert!(check(" Jan 2"));
+    assert!(check(" Jan-24"));
+    assert!(check(" 10-Jan-2024"));
     assert!(check(" 12:00"));
     assert!(check(" 6:30 PM"));
     assert!(check(" 1/2/2020 12:00 "));
@@ -32,10 +35,16 @@ fn finds_a_date_or_time_text_with_leading_white_space() {
         DateSystem::Date1904,
         None
     ));
+    // A day and a month name with no year (d-mmm), as Excel reads it
+    assert!(!check(" 1-Jan"));
+    assert!(!check(" 2/Jan"));
+    assert!(!check(" 2 January"));
     // White space only after the text, or no white space
     assert!(!check("2024-01-10 "));
     assert!(!check("1/10/2024 "));
     assert!(!check("12:00 "));
+    assert!(!check("1/2 "));
+    assert!(!check("1-Jan "));
     assert!(!check("2024-01-10"));
     // Not a date or time text
     assert!(!check(" 12 "));
