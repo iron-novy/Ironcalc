@@ -414,18 +414,26 @@ pub fn format_number_with_date_system(
     locale: &Locale,
     date_system: DateSystem,
 ) -> Formatted {
-    format_number_with_general(value_original, format, locale, date_system, cell_general)
+    format_number_with_general(
+        value_original,
+        format,
+        locale,
+        date_system,
+        cell_general,
+        false,
+    )
 }
 
 /// IronXL: formats a number for `TEXT` like `format_number_with_date_system`. A General section
-/// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`).
+/// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code of two or
+/// more sections that all hold `@` gives `#VALUE!`, as in Excel: `TEXT(-1.5,"@;@")`.
 pub fn format_text_number(
     value: f64,
     format: &str,
     locale: &Locale,
     date_system: DateSystem,
 ) -> Formatted {
-    format_number_with_general(value, format, locale, date_system, text_general)
+    format_number_with_general(value, format, locale, date_system, text_general, true)
 }
 
 // IronXL: whether the section `part` holds `@`, the text of a text value.
@@ -438,13 +446,15 @@ fn has_raw(part: &ParsePart) -> bool {
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
 }
 
-/// IronXL: formats a number; `general` gives the text of a General section.
+/// IronXL: formats a number; `general` gives the text of a General section. With
+/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`.
 fn format_number_with_general(
     value_original: f64,
     format: &str,
     locale: &Locale,
     date_system: DateSystem,
     general: fn(f64) -> String,
+    refuse_only_text_sections: bool,
 ) -> Formatted {
     let mut parser = Parser::new(format);
     parser.parse();
@@ -476,10 +486,20 @@ fn format_number_with_general(
             error: Some("Too many parts".to_owned()),
         };
     }
+    // IronXL: Excel refuses a code of two or more sections that all hold `@`, such as `@;@`, so
+    // `TEXT` gives `#VALUE!` for each number with it. A code with one `@` section is accepted.
+    if refuse_only_text_sections && parts.len() > 1 && parts.iter().all(has_raw) {
+        return Formatted {
+            text: "#VALUE!".to_owned(),
+            color: None,
+            error: Some("Only text sections".to_owned()),
+        };
+    }
     // IronXL: a number does not use a section with `@`, nor the fourth section, as Excel does. So
-    // the only number section of `0.00;@` serves every number and keeps the sign. A code with only
-    // `@` sections uses its first section for every number, and the value keeps its sign, so
-    // -1.5 with `@;@` shows `-1.5`, the text of the IronXL display text.
+    // the only number section of `0.00;@` serves every number and keeps the sign. On the cell
+    // path, a code with only `@` sections uses its first section for every number, and the value
+    // keeps its sign, so -1.5 with `@;@` shows `-1.5`, the General text of the IronXL display
+    // text for a code that Excel refuses.
     let mut numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
     if numbers.is_empty() {
         numbers = parts.iter().take(1).collect();
