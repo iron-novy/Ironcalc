@@ -60,6 +60,8 @@ pub struct NumberPart {
 
 pub struct DatePart {
     pub color: Option<i32>,
+    // IronXL: the condition of the section, as `[<1]` of `[<1]h:mm`.
+    pub condition: Option<(Compare, f64)>,
     pub use_ampm: bool,
     pub tokens: Vec<TextToken>,
 }
@@ -69,6 +71,8 @@ pub struct ErrorPart {}
 /// IronXL: a section with `General` and literal parts, such as `"x"General`. The section shows
 /// the text of `before`, the General text of the value, and the text of `after`.
 pub struct GeneralPart {
+    // IronXL: the condition of the section, as `[<0]` of `[<0]"n"General`.
+    pub condition: Option<(Compare, f64)>,
     pub before: Vec<TextToken>,
     pub after: Vec<TextToken>,
 }
@@ -113,6 +117,15 @@ impl ParsePart {
             ParsePart::Number(..) => false,
             ParsePart::Error(..) => true,
             ParsePart::General(..) => false,
+        }
+    }
+    /// IronXL: the condition of the section, as `[>=1000]`. An invalid section has none.
+    pub fn condition(&self) -> Option<&(Compare, f64)> {
+        match self {
+            ParsePart::Number(p) => p.condition.as_ref(),
+            ParsePart::Date(p) => p.condition.as_ref(),
+            ParsePart::General(p) => p.condition.as_ref(),
+            ParsePart::Error(..) => None,
         }
     }
     pub fn is_date(&self) -> bool {
@@ -478,6 +491,7 @@ impl Parser {
             }
             let after = tokens.split_off(at);
             return ParsePart::General(GeneralPart {
+                condition,
                 before: tokens,
                 after,
             });
@@ -488,6 +502,7 @@ impl Parser {
             }
             ParsePart::Date(DatePart {
                 color,
+                condition,
                 use_ampm,
                 tokens,
             })

@@ -63,6 +63,19 @@ pub enum Compare {
     GreaterOrEqualThan,
 }
 
+impl Compare {
+    /// IronXL: whether `value` meets the condition `[<compare><limit>]`, as `[>=1000]` of 1500.
+    pub fn holds(&self, value: f64, limit: f64) -> bool {
+        match self {
+            Compare::Equal => value == limit,
+            Compare::LessThan => value < limit,
+            Compare::GreaterThan => value > limit,
+            Compare::LessOrEqualThan => value <= limit,
+            Compare::GreaterOrEqualThan => value >= limit,
+        }
+    }
+}
+
 impl Token {
     pub fn is_digit(&self) -> bool {
         (self == &Token::Zero) || (self == &Token::Sharp) || (self == &Token::QuestionMark)

@@ -1,0 +1,138 @@
+#![allow(clippy::unwrap_used)]
+
+use crate::{
+    formatter::{
+        dates::DateSystem,
+        format::{format_number, format_text_number},
+    },
+    locale::{get_locale, Locale},
+};
+
+fn get_default_locale() -> &'static Locale {
+    get_locale("en").unwrap()
+}
+
+// IronXL: each case is a value, a code, and the text that Excel shows. `TEXT` and the cell format
+// give the same text.
+fn assert_texts(cases: &[(f64, &str, &str)]) {
+    let locale = get_default_locale();
+    for &(value, code, expected) in cases {
+        let text = format_text_number(value, code, locale, DateSystem::default());
+        assert_eq!(text.text, expected, "TEXT of {value} with {code}");
+        assert_eq!(text.error, None, "TEXT of {value} with {code}");
+        let cell = format_number(value, code, locale);
+        assert_eq!(cell.text, expected, "{value} with {code}");
+        assert_eq!(cell.error, None, "{value} with {code}");
+    }
+}
+
+#[test]
+fn a_condition_picks_the_number_section() {
+    assert_texts(&[
+        (5.0, r#"[<0]"n"0;0"#, "5"),
+        (-5.0, r#"[<0]"n"0;0"#, "n5"),
+        (5.0, r#"[>3]"big"0;"small"0"#, "big5"),
+        (2.0, r#"[>3]"big"0;"small"0"#, "small2"),
+        (-5.0, r#"[>3]"big"0;"small"0"#, "small5"),
+        (5.0, r#"[>=1000]0.0,"K";0"#, "5"),
+        (1500.0, r#"[>=1000]0.0,"K";0"#, "1.5K"),
+        (-5.0, r#"[>=0]0;[<0]"n"0"#, "n5"),
+        (5.0, r#"[Red][<0]"n"0;0"#, "5"),
+        (3.0, "[=3]0.0;0", "3.0"),
+        (3.0, "[<=3]0.0;0", "3.0"),
+        (4.0, "[<=3]0.0;0", "4"),
+    ]);
+}
+
+#[test]
+fn a_condition_picks_the_third_section_when_no_condition_holds() {
+    assert_texts(&[
+        (50.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "mid50"),
+        (500.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "big500"),
+        (5.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "small5"),
+        (-5.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "small5"),
+        (-50.0, r#"[>100]"big"0;[<-100]"small"0;"mid"0"#, "-mid50"),
+    ]);
+}
+
+#[test]
+fn a_condition_picks_a_general_section_and_shows_the_absolute_value() {
+    assert_texts(&[
+        (5.0, r#"[<0]"n"General;General"#, "5"),
+        (-5.0, r#"[<0]"n"General;General"#, "n5"),
+        (2.5, r#"[<0]"n"General;General"#, "2.5"),
+    ]);
+}
+
+// IronXL: the rows of the review of this pull request, from Excel 16.0. In a code with a condition,
+// the first and the second section show the absolute value, also with one section, and the third
+// section shows the value with its sign.
+#[test]
+fn a_code_with_a_condition_shows_the_sign_as_excel_does() {
+    assert_texts(&[
+        (5.0, r#"[<0]"n"0;0"#, "5"),
+        (-5.0, r#"[<0]"n"0;0"#, "n5"),
+        (-5.0, r#"[<0]"neg";"pos""#, "neg"),
+        (5.0, r#"[<0]"neg";"pos""#, "pos"),
+        (5.0, r#"[=5]"five";0"#, "five"),
+        (-3.0, r#"[<-2]"lo";[>2]"hi";0"#, "lo"),
+        (3.0, r#"[<-2]"lo";[>2]"hi";0"#, "hi"),
+        (0.0, r#"[<-2]"lo";[>2]"hi";0"#, "0"),
+        (-1.0, r#"[<-2]"lo";[>2]"hi";0"#, "-1"),
+        (-5.0, "[<0]0;0", "5"),
+        (-5.0, "[>=0]0;0", "5"),
+        (-5.0, "[<-10]0;0", "5"),
+        (-5.0, "[>0]0;0", "5"),
+        (-5.0, "[Red][<0]0;0", "5"),
+        (-5.0, r#"[<0]"neg"0"#, "neg5"),
+        (-5.0, "[<0]0", "5"),
+        (50.0, "[>10]0.0;0", "50.0"),
+    ]);
+}
+
+#[test]
+fn a_condition_picks_a_date_section() {
+    assert_texts(&[
+        (0.5, "[<1]h:mm;m/d/yyyy", "12:00"),
+        (2.0, "[<1]h:mm;m/d/yyyy", "1/2/1900"),
+    ]);
+}
+
+#[test]
+fn no_section_for_the_value_gives_an_error() {
+    let locale = get_default_locale();
+    for formatted in [
+        format_text_number(2.0, "[>3]0;[>10]0", locale, DateSystem::default()),
+        format_number(2.0, "[>3]0;[>10]0", locale),
+    ] {
+        assert_eq!(formatted.text, "#VALUE!");
+        assert!(formatted.error.is_some());
+    }
+}
+
+#[test]
+fn the_only_section_without_a_digit_placeholder_shows_the_sign() {
+    assert_texts(&[
+        (-1.0, r#""Yes""#, "-Yes"),
+        (1.0, r#""Yes""#, "Yes"),
+        (-1.0, r#"[$€]"x""#, "-€x"),
+        (-1.0, r#""Yes";"No""#, "No"),
+        // A section that a condition picks is not the only section, as the IronXL display text
+        // reads it.
+        (-5.0, r#"[<0]"neg";"pos""#, "neg"),
+        // `@` shows the General text with its sign.
+        (-1.0, "@", "-1"),
+    ]);
+}
+
+#[test]
+fn a_code_without_a_condition_keeps_its_text() {
+    assert_texts(&[
+        (5.0, "0;0", "5"),
+        (-5.0, r#"0;"m"0"#, "m5"),
+        (-5.0, r#""n"0"#, "-n5"),
+        (0.0, r#"0;0;"z""#, "z"),
+        (0.0, "0;0", "0"),
+        (-0.0, "0;0;0.0", "0.0"),
+    ]);
+}
