@@ -58,7 +58,6 @@ fn codes_without_a_number_section_before_the_text_section_keep_their_texts() {
     assert_texts(&[
         (0.5, "@", "0.5"),
         (-0.5, "@", "-0.5"),
-        (-0.5, "@;@", "0.5"),
         (-1.5, "0.00;(0.00);0;@", "(1.50)"),
         (0.0, "0;-0;;@", ""),
         (2.0, "0;-0;;@", "2"),
@@ -66,6 +65,48 @@ fn codes_without_a_number_section_before_the_text_section_keep_their_texts() {
         (-1.5, "0.00;0.0", "1.5"),
         (0.0, "0;0;\"zero\"", "zero"),
     ]);
+}
+
+// IronXL: Excel refuses a code of two or more sections that all hold `@`. `TEXT` gives `#VALUE!`
+// for each number with such a code. The cell path gives the General text of the number with its
+// sign, as the IronXL display text does for a code that Excel refuses. A code with one `@` section
+// is accepted.
+#[test]
+fn a_code_with_only_text_sections_gives_value_error_in_text() {
+    let locale = get_default_locale();
+    for &(value, code, cell_text) in &[
+        (-1.5, "@;@", "-1.5"),
+        (-0.4, "@;@", "-0.4"),
+        (-1234.5, "@;@", "-1234.5"),
+        (-0.5, "@;@", "-0.5"),
+        (0.0, "@;@", "0"),
+        (1.5, "@;@", "1.5"),
+        (-1.5, "@;@;@", "-1.5"),
+        (0.0, "@;@;@", "0"),
+        (1.5, "@;@;@", "1.5"),
+        (-1.5, "@;@;@;@", "-1.5"),
+    ] {
+        let cell = format_number(value, code, locale);
+        assert_eq!(cell.text, cell_text, "{value} with {code}");
+        assert_eq!(cell.error, None, "{value} with {code}");
+        let text = format_text_number(value, code, locale, DateSystem::Date1900);
+        assert_eq!(text.text, "#VALUE!", "TEXT of {value} with {code}");
+        assert_eq!(
+            text.error.as_deref(),
+            Some("Only text sections"),
+            "TEXT of {value} with {code}"
+        );
+    }
+    for &(value, code) in &[(-1e15, "@;@"), (1.5, "\"x\"@;@"), (-1.5, "@;\"x\"@")] {
+        let text = format_text_number(value, code, locale, DateSystem::Date1900);
+        assert_eq!(text.text, "#VALUE!", "TEXT of {value} with {code}");
+        assert_eq!(
+            text.error.as_deref(),
+            Some("Only text sections"),
+            "TEXT of {value} with {code}"
+        );
+    }
+    assert_texts(&[(-1.5, "@", "-1.5"), (0.0, "@", "0"), (1.5, "@", "1.5")]);
 }
 
 #[test]
