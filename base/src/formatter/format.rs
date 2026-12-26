@@ -88,6 +88,72 @@ fn rounded(value: f64, decimals: i32) -> f64 {
     to_precision(scaled.round() / scale, 15)
 }
 
+/// IronXL: the whole digits and the digits after the point of the size of `value` times 10 to the
+/// `shift`, rounded to `decimals` digits after the point, half away from zero. The digits are the
+/// 15 significant digits of the value, as Excel reads them, and the shift only moves the point.
+/// So a percent or a comma scale adds no digit noise and never gives inf: 1.7976931348623157E308
+/// with `0%` shows `179769313486232`, then 296 zeros. A zero whole part gives no whole digit, and
+/// the digits after the point lose their trailing zeros, as `get_fract_part` gives them.
+fn shifted_digits(value: f64, shift: i32, decimals: i32) -> (Vec<char>, Vec<char>) {
+    let size = value.abs();
+    if size == 0.0 {
+        return (vec![], vec![]);
+    }
+    let form = format!("{size:.14e}");
+    let (mantissa, exponent) = form.split_once('e').unwrap_or((&form, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or_default();
+    let mut digits: Vec<u8> = mantissa
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|digit| digit - b'0')
+        .collect();
+    // The count of the digits before the point.
+    let mut point = exponent + shift + 1;
+    let kept = point + decimals;
+    if kept < digits.len() as i32 {
+        if kept < 0 {
+            return (vec![], vec![]);
+        }
+        let round_up = digits[kept as usize] >= 5;
+        digits.truncate(kept as usize);
+        if round_up {
+            let mut at = digits.len();
+            loop {
+                if at == 0 {
+                    digits.insert(0, 1);
+                    point += 1;
+                    break;
+                }
+                at -= 1;
+                if digits[at] == 9 {
+                    digits[at] = 0;
+                } else {
+                    digits[at] += 1;
+                    break;
+                }
+            }
+        }
+    }
+    let digit = |d: &u8| char::from(b'0' + d);
+    let length = digits.len() as i32;
+    let mut whole: Vec<char> = vec![];
+    if point > 0 {
+        whole.extend(digits[..point.min(length) as usize].iter().map(digit));
+        whole.extend(std::iter::repeat_n('0', (point - length).max(0) as usize));
+    }
+    let mut fraction: Vec<char> = std::iter::repeat_n('0', (-point).max(0) as usize).collect();
+    if point < length {
+        fraction.extend(digits[point.max(0) as usize..].iter().map(digit));
+    }
+    while fraction.last() == Some(&'0') {
+        fraction.pop();
+    }
+    if whole.iter().all(|c| *c == '0') {
+        whole.clear();
+    }
+    (whole, fraction)
+}
+
 /// IronXL: the mantissa of `value` for a scientific section, with its sign, and the exponent.
 /// `whole` and `decimals` are the counts of the digit placeholders before and after the point.
 /// The exponent is a multiple of `whole`, as Excel shows `##0.0E+0`. With no digit placeholder
@@ -772,6 +838,10 @@ fn format_number_with_general(
             let tokens = &p.tokens;
             // IronXL: a section with no digit placeholder, such as `@`, does not round the value.
             let has_digits = p.digit_count > 0 || p.precision > 0 || p.is_scientific;
+            // IronXL: each `%` moves the point two places to the right, and each scaling comma
+            // three places to the left.
+            let shift = 2 * p.percent - 3 * p.comma;
+            let unscaled = value;
             value = value * 100.0_f64.powi(p.percent) / (1000.0_f64.powi(p.comma));
             let mut exponent_part: Vec<char> = vec![];
             let mut exponent_is_negative = false;
@@ -787,16 +857,24 @@ fn format_number_with_general(
             }
             let value_abs = value.abs();
             let l_exp = exponent_part.len() as i32;
-            let int_number = if p.precision == 0 {
-                value_abs.round()
+            // IronXL: a scaled section with no exponent reads the digits of the value, not the
+            // scaled f64, so a value above 1.8E+308 after the scale shows its digits, not inf.
+            let digit_scale = has_digits && !p.is_scientific && shift != 0;
+            let (int_part, fract_part) = if digit_scale {
+                shifted_digits(unscaled, shift, p.precision)
             } else {
-                value_abs.floor()
+                let int_number = if p.precision == 0 {
+                    value_abs.round()
+                } else {
+                    value_abs.floor()
+                };
+                let mut int_part: Vec<char> = format!("{}", int_number).chars().collect();
+                if int_number as i64 == 0 {
+                    int_part = vec![];
+                }
+                let fract_part = get_fract_part(value_abs, p.precision, int_part.len());
+                (int_part, fract_part)
             };
-            let mut int_part: Vec<char> = format!("{}", int_number).chars().collect();
-            if int_number as i64 == 0 {
-                int_part = vec![];
-            }
-            let fract_part = get_fract_part(value_abs, p.precision, int_part.len());
             // ln is the number of digits of the integer part of the value
             let ln = int_part.len() as i32;
             // digit count is the number of digit tokens ('0', '?' and '#') to the left of the decimal point
@@ -811,7 +889,11 @@ fn format_number_with_general(
             // IronXL: the value is rounded to its last digit here, so it shows `-` when it is below
             // zero, as Excel shows -1 for -1 with 0. A value that rounds to zero is -0 and shows no
             // sign. A scientific mantissa is not zero for a value that is not zero.
-            let is_negative = value < 0.0;
+            let is_negative = if digit_scale {
+                unscaled < 0.0 && !(int_part.is_empty() && fract_part.is_empty())
+            } else {
+                value < 0.0
+            };
             let mut needs_period = false;
 
             for token in tokens {
