@@ -478,10 +478,11 @@ fn format_number_with_general(
     }
     // IronXL: a number does not use a section with `@`, nor the fourth section, as Excel does. So
     // the only number section of `0.00;@` serves every number and keeps the sign. A code with only
-    // `@` sections picks from the first three sections.
+    // `@` sections uses its first section for every number, and the value keeps its sign, so
+    // -1.5 with `@;@` shows `-1.5`, the text of the IronXL display text.
     let mut numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
     if numbers.is_empty() {
-        numbers = parts.iter().take(3).collect();
+        numbers = parts.iter().take(1).collect();
     }
     let part = match numbers[..] {
         [first, second] => {

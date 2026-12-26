@@ -58,7 +58,7 @@ fn codes_without_a_number_section_before_the_text_section_keep_their_texts() {
     assert_texts(&[
         (0.5, "@", "0.5"),
         (-0.5, "@", "-0.5"),
-        (-0.5, "@;@", "0.5"),
+        (-0.5, "@;@", "-0.5"),
         (-1.5, "0.00;(0.00);0;@", "(1.50)"),
         (0.0, "0;-0;;@", ""),
         (2.0, "0;-0;;@", "2"),
@@ -66,6 +66,27 @@ fn codes_without_a_number_section_before_the_text_section_keep_their_texts() {
         (-1.5, "0.00;0.0", "1.5"),
         (0.0, "0;0;\"zero\"", "zero"),
     ]);
+}
+
+// IronXL: a code with only `@` sections uses its first section for every number. The value keeps
+// its sign, as the IronXL display text shows it.
+#[test]
+fn a_code_with_only_text_sections_keeps_the_sign_of_a_number() {
+    assert_texts(&[
+        (-1.5, "@;@", "-1.5"),
+        (-0.4, "@;@", "-0.4"),
+        (-1234.5, "@;@", "-1234.5"),
+        (0.0, "@;@", "0"),
+        (1.5, "@;@", "1.5"),
+        (-1.5, "@;@;@", "-1.5"),
+        (0.0, "@;@;@", "0"),
+        (1.5, "@;@;@", "1.5"),
+        (-1.5, "@;@;@;@", "-1.5"),
+    ]);
+    let locale = get_default_locale();
+    let text = format_text_number(-1e15, "@;@", locale, DateSystem::Date1900);
+    assert_eq!(text.text, "-1E+15");
+    assert_eq!(text.error, None);
 }
 
 #[test]
