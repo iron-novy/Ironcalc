@@ -139,8 +139,16 @@ fn datevalue_of_a_two_part_date_text_with_an_invalid_part_is_a_value_error() {
         "Jan 1899",
         "Jan.2020",
         "Jan 123",
-        "Jan 2020 12:00",
-        "2-Jan 12:00",
+        "Jan 2020 12",
+        "Jan 2020 25:00 PM",
+        "Jan 2020 13 PM",
+        "Jan 2020 0 AM",
+        "Jan 2020 10000:00",
+        "Jan 2020 24:60",
+        "Jan 2020 1x:00",
+        "Jan 2020 12:00x",
+        "Jan 2020 23:60",
+        "Dec 9999 744:00",
         "1/2",
     ];
     for (row, text) in texts.iter().enumerate() {
@@ -181,4 +189,46 @@ fn datevalue_of_earlier_texts_and_other_arguments_keeps_its_results() {
     assert_eq!(number(&model, "A10"), 1.0);
     assert_eq!(number(&model, "A11"), 0.0);
     assert_eq!(model._get_text("A12"), "#DIV/0!");
+}
+
+#[test]
+fn datevalue_of_a_two_part_date_text_with_a_time_drops_the_time_of_the_day() {
+    let mut model = model_at(TIMESTAMP_2022);
+    let texts = [
+        "Jan 2020 12:00",
+        "Jan-2020 12:00",
+        "January 2020 6 PM",
+        "Jan 2020 6PM",
+        "Jan 2020 12:00:00.25",
+        "Jan 2020 6:30 PM",
+        " Jan 2020  23:59:59 ",
+        "Jan 2020 25:00",
+        "Jan 2020 24:00",
+        "Jan 2020 47:59:59",
+        "Jan 2020 9999:00",
+        "2-Jan 12:00",
+        "Jan 2 6 AM",
+    ];
+    for (row, text) in texts.iter().enumerate() {
+        model._set(&format!("A{}", row + 1), &format!("=DATEVALUE(\"{text}\")"));
+    }
+    model.evaluate();
+    // 9999 hours are 416 days and 15 hours.
+    let expected = [
+        43831.0, 43831.0, 43831.0, 43831.0, 43831.0, 43831.0, 43831.0, 43832.0, 43832.0, 43832.0,
+        44247.0, 44563.0, 44563.0,
+    ];
+    for (row, (text, serial)) in texts.iter().zip(expected).enumerate() {
+        assert_eq!(number(&model, &format!("A{}", row + 1)), serial, "{text}");
+    }
+}
+
+#[test]
+fn datevalue_of_a_day_and_a_month_name_with_a_time_equals_the_date_of_the_clock_year() {
+    let mut model = model_at(TIMESTAMP_2022);
+    model._set("A1", "=DATEVALUE(\"2-Jan 12:00\")-DATE(YEAR(TODAY()),1,2)");
+    model._set("A2", "=DATEVALUE(\"Dec 9999 23:00\")");
+    model.evaluate();
+    assert_eq!(number(&model, "A1"), 0.0);
+    assert_eq!(number(&model, "A2"), 2958435.0);
 }

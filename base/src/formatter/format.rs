@@ -3,7 +3,10 @@ use chrono::Datelike;
 use crate::{locale::Locale, number_format::to_precision};
 
 use super::{
-    dates::{date_of_serial, date_to_serial_number, weekday_of_serial, DateSystem},
+    dates::{
+        date_of_serial, date_to_serial_number, weekday_of_serial, DateSystem,
+        DATE_OUT_OF_RANGE_MESSAGE,
+    },
     lexer::{Lexer, Token},
     parser::{ParsePart, Parser, TextToken},
 };
@@ -1628,6 +1631,30 @@ pub(crate) fn parse_time(value: &str) -> Result<(f64, String), String> {
     Ok((total_milliseconds as f64 / 86_400_000.0, format))
 }
 
+/// IronXL: splits a date-time text at the white space before its last word, or before its last two
+/// words, such as `6:30 PM`. `parse_date_part` reads the date part and `parse_time_part` reads the
+/// time part. Gives both results for the first split that both read.
+fn parse_date_and_time<D, T>(
+    value: &str,
+    parse_date_part: impl Fn(&str) -> Result<D, String>,
+    parse_time_part: impl Fn(&str) -> Result<T, String>,
+) -> Result<(D, T), String> {
+    let value = value.trim();
+    let mut date = value;
+    for _ in 0..2 {
+        let Some(split) = date.trim_end().rfind(char::is_whitespace) else {
+            break;
+        };
+        date = &value[..split];
+        if let (Ok(date_part), Ok(time_part)) =
+            (parse_date_part(date), parse_time_part(&value[split..]))
+        {
+            return Ok((date_part, time_part));
+        }
+    }
+    Err("Not a valid date and time".to_string())
+}
+
 /// IronXL: reads a date text, then white space, then a time text, as Excel does, such as
 /// `1/2/2020 12:00` or `Jan 2, 2020 6:30 PM`. Gives the date serial number plus the fraction of
 /// the day, and the date format then the time format.
@@ -1640,24 +1667,79 @@ pub(crate) fn parse_date_time(
     date_system: DateSystem,
     current_year: Option<i32>,
 ) -> Result<(f64, String), String> {
+    let ((serial_number, date_format), (fraction, time_format)) = parse_date_and_time(
+        value,
+        |date| parse_date(date, locale, date_system, current_year),
+        parse_time,
+    )?;
+    Ok((
+        serial_number as f64 + fraction,
+        format!("{date_format} {time_format}"),
+    ))
+}
+
+/// IronXL: the whole days that the time text of a `DATEVALUE` text adds to its date, as Excel
+/// (en-US) does: `DATEVALUE("Jan 2020 25:00")` gives 2 January 2020. The grammar is:
+///
+/// time -> clock | hour [space] am_pm | long_hour ":" minute [":" second ["." digits]]
+/// clock -> a time that `parse_time` reads; it adds no day
+/// hour -> 1 to 12; 1 or 2 digits; it adds no day
+/// long_hour -> 24 to 9999, the largest hour of an Excel time entry; it adds long_hour / 24 days
+///
+/// `minute`, `second`, `digits`, and `am_pm` are as `parse_time` says. A long hour has no am_pm.
+pub(crate) fn parse_time_days(value: &str) -> Result<i32, String> {
+    let error = || "Not a valid time".to_string();
     let value = value.trim();
-    let mut date = value;
-    for _ in 0..2 {
-        let Some(split) = date.trim_end().rfind(char::is_whitespace) else {
-            break;
-        };
-        date = &value[..split];
-        if let (Ok((serial_number, date_format)), Ok((fraction, time_format))) = (
-            parse_date(date, locale, date_system, current_year),
-            parse_time(&value[split..]),
-        ) {
-            return Ok((
-                serial_number as f64 + fraction,
-                format!("{date_format} {time_format}"),
-            ));
-        }
+    let upper = value.to_ascii_uppercase();
+    let hour_of_am_pm = upper
+        .strip_suffix("AM")
+        .or_else(|| upper.strip_suffix("PM"))
+        .map(str::trim_end);
+    if parse_time(value).is_ok()
+        || hour_of_am_pm
+            .and_then(|hour| parse_time_component(hour, 12))
+            .is_some_and(|hour| hour >= 1)
+    {
+        return Ok(0);
     }
-    Err("Not a valid date and time".to_string())
+    let (hour, clock) = value.split_once(':').ok_or_else(error)?;
+    if hour.len() > 4
+        || !hour.bytes().all(|b| b.is_ascii_digit())
+        || clock.bytes().any(|b| b.is_ascii_alphabetic())
+    {
+        return Err(error());
+    }
+    let hour = hour
+        .bytes()
+        .fold(0, |hour, b| hour * 10 + i32::from(b - b'0'));
+    if hour < 24 {
+        return Err(error());
+    }
+    parse_time(&format!("{}:{clock}", hour % 24))?;
+    Ok(hour / 24)
+}
+
+/// IronXL: reads a date text of two parts with a month name, then white space, then a time text,
+/// such as `Jan 2020 12:00` or `2-Jan 6 PM`, as `DATEVALUE` reads it in Excel (en-US).
+/// `parse_two_part_date_text` reads the date part and `parse_time_days` reads the time part. Gives
+/// the date serial number plus the whole days of the time, so `DATEVALUE` drops the time of the
+/// day. A date outside the dates of `date_system` does not read.
+pub(crate) fn parse_two_part_date_time_days(
+    value: &str,
+    locale: &Locale,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Result<i32, String> {
+    let ((serial_number, _), days) = parse_date_and_time(
+        value,
+        |date| parse_two_part_date_text(date, locale, date_system, current_year),
+        parse_time_days,
+    )?;
+    let serial_number = serial_number + days;
+    if serial_number > date_system.maximum_serial() {
+        return Err(DATE_OUT_OF_RANGE_MESSAGE.to_string());
+    }
+    Ok(serial_number)
 }
 
 /// IronXL: reads a percent text, a number of `locale` then `%`, such as `50%` or `12.5 %`. Gives the number
