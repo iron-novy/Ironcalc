@@ -444,10 +444,13 @@ fn has_raw(part: &ParsePart) -> bool {
 /// keeps the sign. A code with only `@` sections picks from the first three sections. With no
 /// condition, a positive number uses the first section, a negative number the second with its
 /// absolute value, and zero the third; with two sections, zero uses the first. A condition such as
-/// `[>=1000]` picks the first or the second section when it holds, else the next section, and the
-/// value keeps its sign. A first or second section without a condition holds for a value of zero
-/// or above, and for a negative value; the second holds for every value when no section follows.
-/// None when no section applies, as for 2 with `[>3]0;[>10]0`.
+/// `[>=1000]` picks the first or the second section when it holds, else the next section. In a
+/// code with a condition, the first and the second section show the absolute value, also when the
+/// code has one section, and the third section shows the value with its sign, as Excel 16.0 shows
+/// -5 with `[<0]"n"0;0` as `n5` and -1 with `[<-2]"lo";[>2]"hi";0` as `-1`. A first or second
+/// section without a condition holds for a value of zero or above, and for a negative value; the
+/// second holds for every value when no section follows. None when no section applies, as for 2
+/// with `[>3]0;[>10]0`.
 fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, bool)> {
     let mut numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
     if numbers.is_empty() {
@@ -466,14 +469,16 @@ fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, b
             (None, None) => rest.first().map(|third| (*third, 0.0, false)),
             (first_holds, second_holds) => {
                 if first_holds.unwrap_or(value >= 0.0) {
-                    Some((first, value, false))
+                    Some((first, value.abs(), false))
                 } else if second_holds.unwrap_or(rest.is_empty() || value < 0.0) {
-                    Some((second, value, false))
+                    Some((second, value.abs(), false))
                 } else {
                     rest.first().map(|third| (*third, value, false))
                 }
             }
         },
+        // One section with a condition shows the absolute value.
+        [only] if holds(only).is_some() => Some((only, value.abs(), false)),
         // One section serves every number.
         _ => Some((numbers[0], value, true)),
     }

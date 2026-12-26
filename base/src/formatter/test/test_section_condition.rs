@@ -30,13 +30,13 @@ fn assert_texts(cases: &[(f64, &str, &str)]) {
 fn a_condition_picks_the_number_section() {
     assert_texts(&[
         (5.0, r#"[<0]"n"0;0"#, "5"),
-        (-5.0, r#"[<0]"n"0;0"#, "-n5"),
+        (-5.0, r#"[<0]"n"0;0"#, "n5"),
         (5.0, r#"[>3]"big"0;"small"0"#, "big5"),
         (2.0, r#"[>3]"big"0;"small"0"#, "small2"),
-        (-5.0, r#"[>3]"big"0;"small"0"#, "-small5"),
+        (-5.0, r#"[>3]"big"0;"small"0"#, "small5"),
         (5.0, r#"[>=1000]0.0,"K";0"#, "5"),
         (1500.0, r#"[>=1000]0.0,"K";0"#, "1.5K"),
-        (-5.0, r#"[>=0]0;[<0]"n"0"#, "-n5"),
+        (-5.0, r#"[>=0]0;[<0]"n"0"#, "n5"),
         (5.0, r#"[Red][<0]"n"0;0"#, "5"),
         (3.0, "[=3]0.0;0", "3.0"),
         (3.0, "[<=3]0.0;0", "3.0"),
@@ -50,16 +50,43 @@ fn a_condition_picks_the_third_section_when_no_condition_holds() {
         (50.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "mid50"),
         (500.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "big500"),
         (5.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "small5"),
-        (-5.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "-small5"),
+        (-5.0, r#"[>100]"big"0;[<10]"small"0;"mid"0"#, "small5"),
+        (-50.0, r#"[>100]"big"0;[<-100]"small"0;"mid"0"#, "-mid50"),
     ]);
 }
 
 #[test]
-fn a_condition_picks_a_general_section_and_the_value_keeps_its_sign() {
+fn a_condition_picks_a_general_section_and_shows_the_absolute_value() {
     assert_texts(&[
         (5.0, r#"[<0]"n"General;General"#, "5"),
-        (-5.0, r#"[<0]"n"General;General"#, "n-5"),
+        (-5.0, r#"[<0]"n"General;General"#, "n5"),
         (2.5, r#"[<0]"n"General;General"#, "2.5"),
+    ]);
+}
+
+// IronXL: the rows of the review of this pull request, from Excel 16.0. In a code with a condition,
+// the first and the second section show the absolute value, also with one section, and the third
+// section shows the value with its sign.
+#[test]
+fn a_code_with_a_condition_shows_the_sign_as_excel_does() {
+    assert_texts(&[
+        (5.0, r#"[<0]"n"0;0"#, "5"),
+        (-5.0, r#"[<0]"n"0;0"#, "n5"),
+        (-5.0, r#"[<0]"neg";"pos""#, "neg"),
+        (5.0, r#"[<0]"neg";"pos""#, "pos"),
+        (5.0, r#"[=5]"five";0"#, "five"),
+        (-3.0, r#"[<-2]"lo";[>2]"hi";0"#, "lo"),
+        (3.0, r#"[<-2]"lo";[>2]"hi";0"#, "hi"),
+        (0.0, r#"[<-2]"lo";[>2]"hi";0"#, "0"),
+        (-1.0, r#"[<-2]"lo";[>2]"hi";0"#, "-1"),
+        (-5.0, "[<0]0;0", "5"),
+        (-5.0, "[>=0]0;0", "5"),
+        (-5.0, "[<-10]0;0", "5"),
+        (-5.0, "[>0]0;0", "5"),
+        (-5.0, "[Red][<0]0;0", "5"),
+        (-5.0, r#"[<0]"neg"0"#, "neg5"),
+        (-5.0, "[<0]0", "5"),
+        (50.0, "[>10]0.0;0", "50.0"),
     ]);
 }
 
