@@ -8,7 +8,7 @@ use crate::{
         dates::DateSystem,
         format::{parse_date, parse_date_time, parse_formatted_number_with_date_system},
     },
-    locale::get_default_locale,
+    locale::{get_default_locale, get_locale},
 };
 
 fn parse_in(text: &str, year: Option<i32>) -> Result<(f64, Option<String>), String> {
@@ -145,7 +145,6 @@ fn a_two_part_date_text_with_an_invalid_part_is_not_a_number() {
         "Jan.2020",
         "2.Jan",
         "Jan - 2020",
-        "1/2",
         "1-2",
     ] {
         assert!(parse_in(text, Some(2022)).is_err(), "{text}");
@@ -193,4 +192,40 @@ fn the_current_year_is_the_year_of_the_local_clock() {
     assert_eq!(current_year(ms, -60), Some(2023));
     assert_eq!(current_year(i64::MAX, 0), None);
     assert_eq!(year_of_serial(f64::MAX), None);
+}
+
+// IronXL: a month number, `/` and a day number is that day in the current year, as Excel (en-US)
+// reads `1/2`.
+#[test]
+fn a_month_and_day_number_is_that_day_in_the_current_year() {
+    assert_eq!(parse_in("1/2", Some(2022)), ok(44563.0, "d-mmm"));
+    assert_eq!(parse_in("1/2 ", Some(2022)), ok(44563.0, "d-mmm"));
+    assert_eq!(parse_in("01/02", Some(2022)), ok(44563.0, "d-mmm"));
+    assert_eq!(parse_in("12/31", Some(2022)), ok(44926.0, "d-mmm"));
+    assert_eq!(parse_in("2/29", Some(2024)), ok(45351.0, "d-mmm"));
+    for text in [
+        "2/29", "13/1", "0/1", "1/0", "1/32", "123/1", "1/123", "1-2", "1 2",
+    ] {
+        assert!(parse_in(text, Some(2022)).is_err(), "{text}");
+    }
+    assert!(parse_in("1/2", None).is_err());
+    // A locale with the day first reads the day first.
+    assert_eq!(
+        parse_date(
+            "2/1",
+            get_locale("en-GB").unwrap(),
+            DateSystem::Date1900,
+            Some(2022)
+        ),
+        Ok((44563, "d-mmm".to_string()))
+    );
+    // A date before the first date of the date system is not a date.
+    assert!(parse_formatted_number_with_date_system(
+        "1/2",
+        &["$"],
+        get_default_locale(),
+        DateSystem::Date1904,
+        Some(1900),
+    )
+    .is_err());
 }

@@ -1284,6 +1284,34 @@ fn parse_two_part_date(
     }
 }
 
+/// IronXL: reads a month number, `/` and a day number, such as `1/2`, as that day in
+/// `current_year`, as Excel (en-US) does: `=INT("1/2 ")` gives 2 January of the current year. The
+/// parts keep the order of the locale. Each part has 1 or 2 digits. Gives the date serial number and
+/// the format `d-mmm`. `current_year` is the year of the host clock; without it (`None`), the text
+/// does not read as a date.
+fn parse_month_and_day(
+    first: &str,
+    second: &str,
+    locale: &Locale,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Result<(i32, String), String> {
+    let error = || "Not a valid date".to_string();
+    let (month_str, day_str) = if locale.dates.date_formats.short.starts_with('d') {
+        (second, first)
+    } else {
+        (first, second)
+    };
+    let (day, _) = parse_day(day_str)?;
+    let (month, _) = parse_month(month_str, locale)?;
+    let year = current_year.ok_or_else(error)?;
+    let serial = date_to_serial_number(day, month, year, date_system).map_err(|_| error())?;
+    if !(date_system.minimum_serial()..=date_system.maximum_serial()).contains(&serial) {
+        return Err(error());
+    }
+    Ok((serial, "d-mmm".to_string()))
+}
+
 // Check if it is a date. Other spreadsheet engines support a wide variety of dates formats
 // Here we support a small subset of them.
 //
@@ -1301,15 +1329,17 @@ fn parse_two_part_date(
 // year -> short_year | long year
 //
 // NOTE 1: The separator has to be the same
-// NOTE 2: In some engines "2/3" is implemented ad "2/March of the present year"
+// NOTE 2: In some engines "2/3" is implemented ad "2/March of the present year". IronXL: "1/2" reads
+// as 2 January of the present year (see `parse_month_and_day`).
 // NOTE 3: I did not implement the "short date"
 //
 // IronXL: the date text can have white space before and after it. A month name in the first or the
 // second part is the month, and the other part is the day, so "2-Jan-2020" and "Jan-2-2020" both
 // read. Number parts keep the order of the locale. A text without a separator reads as a long date
 // (see `parse_long_date`). A text of two parts with a month name, with `/`, `-`, or white space
-// between them, reads as `parse_two_part_date` says, such as "Jan 2020" or "2-Jan". `current_year`
-// is the year of the host clock, as `TODAY` reads it.
+// between them, reads as `parse_two_part_date` says, such as "Jan 2020" or "2-Jan". Two number
+// parts with `/` read as `parse_month_and_day` says, such as "1/2". `current_year` is the year of
+// the host clock, as `TODAY` reads it.
 pub(crate) fn parse_date(
     value: &str,
     locale: &Locale,
@@ -1367,6 +1397,8 @@ pub(crate) fn parse_date(
                 (parts[1], parts[0], parts[2])
             }
         }
+    } else if parts.len() == 2 && separator == '/' && is_digits(parts[0]) && is_digits(parts[1]) {
+        return parse_month_and_day(parts[0], parts[1], locale, date_system, current_year);
     } else if parts.len() == 2 && separator != '.' {
         return parse_two_part_date(parts[0], parts[1], locale, date_system, current_year);
     } else {
@@ -1397,21 +1429,40 @@ pub(crate) fn parse_date(
     }
 }
 
-/// IronXL: tells whether `value` is an ISO date text `yyyy-mm-dd` with white space before or after
-/// it, such as `" 2024-01-10 "`. The text-to-number cast of an operator or a number argument
-/// refuses such a text, as Excel does: `=INT(" 2024-01-10 ")` gives `#VALUE!`. `VALUE` and the
-/// other readers of a date text do not call this function, so `=VALUE(" 2020-01-02 ")` reads it.
-pub(crate) fn is_iso_date_with_outer_white_space(
+/// IronXL: tells whether `value` is a date or time text with white space before it, such as
+/// `" 2024-01-10"`, `" 1/10/2024"`, `" 1/2"`, `" Jan 10, 2024"` or `" 12:00"`. The text-to-number
+/// cast of an operator or a number argument refuses such a text, as Excel does:
+/// `=INT(" 2024-01-10")` gives `#VALUE!`. White space only after the text is not white space before
+/// it, so `=INT("2024-01-10 ")` gives `45301`. A number text is not a date or time text, so
+/// `=INT(" 12 ")` gives `12`. `VALUE`, `DATEVALUE` and the criteria do not call this function, so
+/// `=VALUE(" 2024-01-10 ")` reads the text.
+///
+/// A day and a month name with no year (the `d-mmm` form, such as `" 1-Jan"`) is not refused:
+/// Excel reads `=INT(" 1-Jan")` as 1 January of the current year.
+pub(crate) fn is_date_or_time_with_leading_white_space(
     value: &str,
     locale: &Locale,
     date_system: DateSystem,
+    current_year: Option<i32>,
 ) -> bool {
-    let trimmed = value.trim();
-    trimmed.len() != value.len()
-        && matches!(
-            parse_date(trimmed, locale, date_system, None),
-            Ok((_, format)) if format == "yyyy-mm-dd"
-        )
+    let text = value.trim();
+    value.starts_with(char::is_whitespace)
+        && !is_day_and_month_name(text, locale)
+        && (parse_date(text, locale, date_system, current_year).is_ok()
+            || parse_time(text).is_ok()
+            || parse_date_time(text, locale, date_system, current_year).is_ok())
+}
+
+/// IronXL: true when `text` is a day number, a separator (`/`, `-` or white space) and a month
+/// name, with nothing after it, such as `1-Jan`.
+fn is_day_and_month_name(text: &str, locale: &Locale) -> bool {
+    let parts = match text.split_once(['/', '-']) {
+        Some(parts) => Some(parts),
+        None => text
+            .split_once(char::is_whitespace)
+            .map(|(day, month)| (day, month.trim_start())),
+    };
+    matches!(parts, Some((day, month)) if is_digits(day) && parse_month_name(month, locale).is_some())
 }
 
 /// IronXL: reads a long date text with a month name, as Excel does, such as `Jan 2, 2020` or

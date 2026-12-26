@@ -68,7 +68,7 @@ fn an_element_gives_the_number_of_the_scalar_cast() {
     let texts = [
         "1",
         "12:00",
-        " 1/2/2020 ",
+        "1/2/2020 ",
         "2-Jan-2020",
         "1/2/2020 12:00",
         "50%",
