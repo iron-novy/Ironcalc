@@ -7,7 +7,9 @@ use crate::{
     },
     formatter::{
         dates::year_of_serial,
-        format::{is_iso_date_with_outer_white_space, parse_formatted_number_with_date_system},
+        format::{
+            is_date_or_time_with_leading_white_space, parse_formatted_number_with_date_system,
+        },
     },
     model::Model,
 };
@@ -70,8 +72,15 @@ impl<'a> Model<'a> {
         match s.trim().parse::<f64>() {
             Ok(f) => Some(f),
             _ => {
-                // IronXL: Excel refuses an ISO date text with outer white space in this cast.
-                if is_iso_date_with_outer_white_space(s, self.locale, self.date_system) {
+                // IronXL: Excel refuses a date or time text with white space before it in this
+                // cast. White space only after the text is read.
+                let current_year = self.current_year();
+                if is_date_or_time_with_leading_white_space(
+                    s,
+                    self.locale,
+                    self.date_system,
+                    current_year,
+                ) {
                     return None;
                 }
                 let currency = &self.locale.currency.symbol;
@@ -85,7 +94,7 @@ impl<'a> Model<'a> {
                     &currencies,
                     self.locale,
                     self.date_system,
-                    self.current_year(),
+                    current_year,
                 ) {
                     return Some(v);
                 }
