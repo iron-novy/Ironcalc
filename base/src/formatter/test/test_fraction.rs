@@ -83,7 +83,8 @@ fn a_negative_fraction_shows_its_sign_when_it_is_not_zero() {
 fn a_fraction_keeps_its_literal_parts_in_place() {
     assert_texts(&[
         (1.5, r#"# ?/?" kg""#, "1 1/2 kg"),
-        (1.5, "[Red]# ?/?_)*-", "1 1/2  "),
+        (1.5, "[Red]# ?/?_)*-", "1 1/2 "),
+        (1.5, "*-# ?/?", "1 1/2"),
         (1.5, "# ?/?/", "1 1/2/"),
         (1.5, r##""x"# "y"?/?"##, "x1 y1/2"),
         (0.5, r##""x"# "y"?/?"##, "x1/2"),

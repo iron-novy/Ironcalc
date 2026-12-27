@@ -263,6 +263,20 @@ fn literal_text(tokens: &[TextToken]) -> String {
         .collect()
 }
 
+// IronXL: the text of the literal parts of a fraction section. `_x` gives one space and `*x` gives
+// nothing, as Excel `TEXT` does. So `TEXT` gives the IronXL display text of a fraction section.
+fn fraction_literal_text(tokens: &[TextToken]) -> String {
+    tokens
+        .iter()
+        .map(|token| match token {
+            TextToken::Literal(c) => c.to_string(),
+            TextToken::Text(t) => t.clone(),
+            TextToken::Spacer(_) => String::new(),
+            _ => " ".to_string(),
+        })
+        .collect()
+}
+
 // IronXL: the most digits of a denominator without a fixed value, as `????/????`.
 const MAX_DENOMINATOR_DIGITS: usize = 4;
 
@@ -337,12 +351,12 @@ fn fraction_text(p: &FractionPart, value: f64) -> String {
     if value < 0.0 && (whole > 0.0 || numerator > 0.0) {
         text.push('-');
     }
-    text.push_str(&literal_text(&p.before));
+    text.push_str(&fraction_literal_text(&p.before));
     if let Some(places) = &p.whole {
         // A value below 1 shows no whole part, unless the whole part has a `0`.
         if whole != 0.0 || blank || places.contains(&'0') {
             text.push_str(&in_places(format!("{whole}"), places, true));
-            text.push_str(&literal_text(&p.between));
+            text.push_str(&fraction_literal_text(&p.between));
         }
     }
     if blank {
@@ -352,7 +366,7 @@ fn fraction_text(p: &FractionPart, value: f64) -> String {
         text.push('/');
         text.push_str(&in_places(format!("{denominator}"), &p.denominator, false));
     }
-    text.push_str(&literal_text(&p.after));
+    text.push_str(&fraction_literal_text(&p.after));
     text
 }
 
