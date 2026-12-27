@@ -5,7 +5,7 @@ use crate::{locale::Locale, number_format::to_precision};
 use super::{
     dates::{date_of_serial, date_to_serial_number, weekday_of_serial, DateSystem},
     lexer::{Lexer, Token},
-    parser::{ParsePart, Parser, TextToken},
+    parser::{FractionPart, ParsePart, Parser, TextToken},
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -261,6 +261,99 @@ fn literal_text(tokens: &[TextToken]) -> String {
         .collect()
 }
 
+// IronXL: the most digits of a denominator without a fixed value, as `????/????`.
+const MAX_DENOMINATOR_DIGITS: usize = 4;
+
+/// IronXL: `digits` in the places of `places`: each place without a digit gives a space for `?`,
+/// `0` for `0` before the digits, and nothing for another place. `left` puts those places before
+/// the digits.
+fn in_places(digits: String, places: &[char], left: bool) -> String {
+    let fill: String = places
+        .iter()
+        .take(places.len().saturating_sub(digits.len()))
+        .filter_map(|place| match place {
+            '?' => Some(' '),
+            '0' if left => Some('0'),
+            _ => None,
+        })
+        .collect();
+    if left {
+        fill + &digits
+    } else {
+        digits + &fill
+    }
+}
+
+/// IronXL: the numerator and the denominator of the closest fraction to `part` with a denominator
+/// from 1 to `largest`. The smaller denominator wins a tie.
+fn closest_fraction(part: f64, largest: u32) -> (f64, f64) {
+    let mut best = (part.round(), 1.0);
+    let mut best_error = (part - best.0).abs();
+    for denominator in 2..=largest {
+        let denominator = f64::from(denominator);
+        let numerator = (part * denominator).round();
+        let error = (part - numerator / denominator).abs();
+        if error < best_error {
+            best = (numerator, denominator);
+            best_error = error;
+        }
+    }
+    best
+}
+
+/// IronXL: the text of `value` with the fraction section `p`, as Excel shows it: `# ?/?` of 1.75
+/// gives `1 3/4`. A fixed denominator such as `?/8` keeps its denominator. The other denominators
+/// are the closest fraction with at most as many digits as the code, up to 4. With a whole part, a
+/// whole number gives spaces in place of the fraction, a fraction that rounds to 1 carries to the
+/// whole part, and a value below 1 gives no whole part, unless the whole part has a `0`. Without a
+/// whole part, the numerator holds the whole value. A negative value shows `-` at the start when
+/// the text shows a number that is not zero, so -0.01 with `# ?/?` shows `0    `.
+/// See docs/adr/078-spreadsheet-processor-display-text-with-number-formats.md in IronXL.
+fn fraction_text(p: &FractionPart, value: f64) -> String {
+    let fixed: Option<f64> = match p.denominator.first() {
+        Some('1'..='9') => p.denominator.iter().collect::<String>().parse().ok(),
+        _ => None,
+    };
+    let size = value.abs();
+    let (mut whole, part) = match p.whole {
+        Some(_) => (size.trunc(), size.fract()),
+        None => (0.0, size),
+    };
+    let (mut numerator, denominator) = match fixed {
+        Some(denominator) => ((part * denominator).round(), denominator),
+        None => closest_fraction(
+            part,
+            10_u32.pow(p.denominator.len().min(MAX_DENOMINATOR_DIGITS) as u32) - 1,
+        ),
+    };
+    if p.whole.is_some() && numerator == denominator {
+        whole += 1.0;
+        numerator = 0.0;
+    }
+    let blank = p.whole.is_some() && numerator == 0.0;
+    let mut text = String::new();
+    if value < 0.0 && (whole > 0.0 || numerator > 0.0) {
+        text.push('-');
+    }
+    text.push_str(&literal_text(&p.before));
+    if let Some(places) = &p.whole {
+        // A value below 1 shows no whole part, unless the whole part has a `0`.
+        if whole != 0.0 || blank || places.contains(&'0') {
+            text.push_str(&in_places(format!("{whole}"), places, true));
+            text.push_str(&literal_text(&p.between));
+        }
+    }
+    if blank {
+        text.push_str(&" ".repeat(p.numerator.len() + 1 + p.denominator.len()));
+    } else {
+        text.push_str(&in_places(format!("{numerator}"), &p.numerator, true));
+        text.push('/');
+        text.push_str(&in_places(format!("{denominator}"), &p.denominator, false));
+    }
+    text.push_str(&literal_text(&p.after));
+    text
+}
+
 /// IronXL: `text` without the zeros at the end of its decimals, and without a point at the end.
 fn without_trailing_zeros(text: String) -> String {
     if text.contains('.') {
@@ -433,7 +526,7 @@ fn has_raw(part: &ParsePart) -> bool {
     let tokens = match part {
         ParsePart::Number(p) => &p.tokens,
         ParsePart::Date(p) => &p.tokens,
-        ParsePart::Error(..) | ParsePart::General(..) => return false,
+        ParsePart::Error(..) | ParsePart::General(..) | ParsePart::Fraction(..) => return false,
     };
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
 }
@@ -537,6 +630,11 @@ fn format_number_with_general(
             color: None,
             error: Some("Problem parsing format string".to_owned()),
         },
+        ParsePart::Fraction(p) => Formatted {
+            text: fraction_text(p, value),
+            color: p.color,
+            error: None,
+        },
         ParsePart::General(p) => {
             let mut general_text = general(value);
             if locale.numbers.symbols.decimal != "." {
@@ -619,6 +717,8 @@ fn format_number_with_general(
                     }
                     TextToken::Digit(_) => {}
                     TextToken::Period => {}
+                    // A digit of a fixed denominator is only in a fraction section.
+                    TextToken::Denominator(_) => {}
                     TextToken::Day => match date {
                         Some(date) => {
                             let day = date.day() as usize;
@@ -1112,6 +1212,8 @@ fn format_number_with_general(
                     TextToken::ElapsedSecond => {}
                     TextToken::ElapsedSecondPadded => {}
                     TextToken::SecondDecimals(_) => {}
+                    // A digit of a fixed denominator is only in a fraction section.
+                    TextToken::Denominator(_) => {}
                 }
             }
             // IronXL: the only section of a code serves every number. A negative value shows `-`

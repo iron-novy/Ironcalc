@@ -15,6 +15,8 @@ pub enum TextToken {
     Raw,
     Digit(Digit),
     Period,
+    // IronXL: a digit from 1 to 9 of a fixed denominator, as `8` of `?/8`.
+    Denominator(char),
     // Dates
     Day,
     DayPadded,
@@ -68,6 +70,22 @@ pub struct DatePart {
 
 pub struct ErrorPart {}
 
+/// IronXL: a fraction section, such as `# ?/?` or `?/8`. The section shows the text of `before`,
+/// the whole part in the places of `whole`, the text of `between`, the fraction, and the text of
+/// `after`. Each place is a digit placeholder (`0`, `#`, or `?`), or a digit from 1 to 9 of a fixed
+/// denominator. Without a whole part, `whole` is None and `between` is empty.
+pub struct FractionPart {
+    pub color: Option<i32>,
+    // IronXL: the condition of the section, as `[<0]` of `[<0]# ?/?;0`.
+    pub condition: Option<(Compare, f64)>,
+    pub before: Vec<TextToken>,
+    pub whole: Option<Vec<char>>,
+    pub between: Vec<TextToken>,
+    pub numerator: Vec<char>,
+    pub denominator: Vec<char>,
+    pub after: Vec<TextToken>,
+}
+
 /// IronXL: a section with `General` and literal parts, such as `"x"General`. The section shows
 /// the text of `before`, the General text of the value, and the text of `after`.
 pub struct GeneralPart {
@@ -82,6 +100,7 @@ pub enum ParsePart {
     Date(DatePart),
     Error(ErrorPart),
     General(GeneralPart),
+    Fraction(FractionPart),
 }
 
 pub struct Parser {
@@ -117,6 +136,7 @@ impl ParsePart {
             ParsePart::Number(..) => false,
             ParsePart::Error(..) => true,
             ParsePart::General(..) => false,
+            ParsePart::Fraction(..) => false,
         }
     }
     /// IronXL: the condition of the section, as `[>=1000]`. An invalid section has none.
@@ -125,6 +145,7 @@ impl ParsePart {
             ParsePart::Number(p) => p.condition.as_ref(),
             ParsePart::Date(p) => p.condition.as_ref(),
             ParsePart::General(p) => p.condition.as_ref(),
+            ParsePart::Fraction(p) => p.condition.as_ref(),
             ParsePart::Error(..) => None,
         }
     }
@@ -134,6 +155,7 @@ impl ParsePart {
             ParsePart::Number(..) => false,
             ParsePart::Error(..) => false,
             ParsePart::General(..) => false,
+            ParsePart::Fraction(..) => false,
         }
     }
 }
@@ -162,6 +184,91 @@ fn is_general_literal(token: &Token) -> bool {
             | Token::Condition(..)
             | Token::Currency(_)
     )
+}
+
+// IronXL: whether `token` is a place of a denominator: a digit placeholder, or a digit from 1 to 9
+// of a fixed denominator.
+fn is_denominator_place(token: &TextToken) -> bool {
+    matches!(token, TextToken::Digit(_) | TextToken::Denominator(_))
+}
+
+// IronXL: the places of the run of `tokens`: the kind of each digit placeholder, and each digit of
+// a fixed denominator.
+fn places(tokens: &[TextToken]) -> Vec<char> {
+    tokens
+        .iter()
+        .filter_map(|token| match token {
+            TextToken::Digit(digit) => Some(digit.kind),
+            TextToken::Denominator(c) => Some(*c),
+            _ => None,
+        })
+        .collect()
+}
+
+// IronXL: the start of the run of digit placeholders of `tokens` that ends before `end`.
+fn digit_run_start(tokens: &[TextToken], end: usize) -> usize {
+    tokens[..end]
+        .iter()
+        .rposition(|token| !matches!(token, TextToken::Digit(_)))
+        .map_or(0, |at| at + 1)
+}
+
+// IronXL: the fraction section of `tokens`, whose `/` of the fraction is at `slash`, as Excel reads
+// `# ?/?`. The numerator is the run of digit placeholders right before the `/`, and the
+// denominator the run of places right after it. The run of digit placeholders before the
+// numerator is the whole part. The other tokens must be literal parts: quoted text, a literal, an
+// escaped character, a currency symbol, or a space of `_x` or `*x`. A section with another digit
+// placeholder, or with another digit of a denominator, is invalid.
+fn fraction_part(
+    mut tokens: Vec<TextToken>,
+    slash: usize,
+    color: Option<i32>,
+    condition: Option<(Compare, f64)>,
+) -> ParsePart {
+    let numerator_start = digit_run_start(&tokens, slash);
+    let denominator_end = slash
+        + 1
+        + tokens[slash + 1..]
+            .iter()
+            .take_while(|token| is_denominator_place(token))
+            .count();
+    let whole_end = tokens[..numerator_start]
+        .iter()
+        .rposition(|token| matches!(token, TextToken::Digit(_)))
+        .map(|last| last + 1);
+    let after = tokens.split_off(denominator_end);
+    let denominator = places(&tokens[slash + 1..]);
+    let numerator = places(&tokens[numerator_start..slash]);
+    tokens.truncate(numerator_start);
+    let (before, whole, between) = match whole_end {
+        Some(end) => {
+            let between = tokens.split_off(end);
+            let start = digit_run_start(&tokens, end);
+            let whole = places(&tokens[start..]);
+            tokens.truncate(start);
+            (tokens, Some(whole), between)
+        }
+        None => (tokens, None, vec![]),
+    };
+    let is_literal = |token: &TextToken| {
+        matches!(
+            token,
+            TextToken::Literal(_) | TextToken::Text(_) | TextToken::Ghost(_) | TextToken::Spacer(_)
+        )
+    };
+    if !before.iter().chain(&between).chain(&after).all(is_literal) {
+        return ParsePart::Error(ErrorPart {});
+    }
+    ParsePart::Fraction(FractionPart {
+        color,
+        condition,
+        before,
+        whole,
+        between,
+        numerator,
+        denominator,
+        after,
+    })
 }
 
 // Numbers:
@@ -219,6 +326,10 @@ impl Parser {
         // is a literal part that can go with `General`.
         let mut general_at = None;
         let mut only_literals = true;
+        // IronXL: the index in `tokens` of the `/` of a fraction, and whether the section has a
+        // part that a fraction refuses: a point, a comma, a percent sign, or an exponent.
+        let mut fraction_at = None;
+        let mut has_number_part = false;
 
         while token != Token::EOF && token != Token::Separator {
             let mut next_token = self.lexer.next_token();
@@ -247,6 +358,7 @@ impl Parser {
                     general_at = Some(tokens.len());
                 }
                 Token::Comma => {
+                    has_number_part = true;
                     // If it is in between digit tokens then we use the thousand separator
                     if last_token_is_digit && next_token_is_digit {
                         use_thousands = true;
@@ -260,10 +372,12 @@ impl Parser {
                     }
                 }
                 Token::Percent => {
+                    has_number_part = true;
                     tokens.push(TextToken::Literal('%'));
                     percent += 1;
                 }
                 Token::Period => {
+                    has_number_part = true;
                     // IronXL: `.` and 1 to 3 `0` right after a second are the digits after the
                     // seconds, as Excel reads them. These `0` are not digits of a number. A `0`
                     // after them makes the date section invalid, as before.
@@ -330,7 +444,20 @@ impl Parser {
                     if value == ':' {
                         is_time = true;
                     }
+                    // IronXL: the first `/` right after a digit placeholder and right before a
+                    // digit placeholder or a digit from 1 to 9 is the `/` of a fraction, as Excel
+                    // reads `# ?/?` and `?/8`.
+                    if value == '/'
+                        && fraction_at.is_none()
+                        && last_token_is_digit
+                        && (next_token_is_digit || matches!(next_token, Token::Denominator(_)))
+                    {
+                        fraction_at = Some(tokens.len());
+                    }
                     tokens.push(TextToken::Literal(value));
+                }
+                Token::Denominator(value) => {
+                    tokens.push(TextToken::Denominator(value));
                 }
                 Token::Text(value) => {
                     tokens.push(TextToken::Text(value));
@@ -426,6 +553,7 @@ impl Parser {
                     tokens.push(TextToken::AP(lower));
                 }
                 Token::Scientific => {
+                    has_number_part = true;
                     if !is_scientific {
                         index = 0;
                         number = NumberState::Exponent;
@@ -433,6 +561,7 @@ impl Parser {
                     is_scientific = true;
                 }
                 Token::ScientificMinus => {
+                    has_number_part = true;
                     if !is_scientific {
                         index = 0;
                         number = NumberState::Exponent;
@@ -506,6 +635,19 @@ impl Parser {
                 use_ampm,
                 tokens,
             })
+        } else if let Some(slash) = fraction_at {
+            // IronXL: a fraction goes with literal parts only. A point, a comma, a percent sign,
+            // or an exponent makes the section invalid.
+            if has_number_part {
+                return ParsePart::Error(ErrorPart {});
+            }
+            fraction_part(tokens, slash, color, condition)
+        } else if tokens
+            .iter()
+            .any(|token| matches!(token, TextToken::Denominator(_)))
+        {
+            // IronXL: a digit from 1 to 9 outside a fixed denominator is not valid.
+            ParsePart::Error(ErrorPart {})
         } else {
             ParsePart::Number(NumberPart {
                 color,
