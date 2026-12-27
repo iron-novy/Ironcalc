@@ -37,6 +37,7 @@ use crate::{
     utils as common,
 };
 
+use crate::case_fold::same_folded;
 use crate::formatter::dates::DateSystem;
 use crate::precedents::PrecedentWalk;
 use crate::{cf_types::CfCellResult, tz::Tz};
@@ -1758,7 +1759,8 @@ impl<'a> Model<'a> {
     pub(crate) fn get_sheet_index_by_name(&self, name: &str) -> Option<u32> {
         let worksheets = &self.workbook.worksheets;
         for (index, worksheet) in worksheets.iter().enumerate() {
-            if worksheet.get_name().to_uppercase() == name.to_uppercase() {
+            // IronXL: sheet names match by the simple case fold, as in Excel.
+            if same_folded(&worksheet.get_name(), name) {
                 return Some(index as u32);
             }
         }
