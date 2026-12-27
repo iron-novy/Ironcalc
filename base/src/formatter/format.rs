@@ -80,7 +80,8 @@ fn get_fract_part(value: f64, precision: i32, int_len: usize) -> Vec<char> {
 
 /// IronXL: `value` rounded to `decimals` digits after the point, half away from zero. The
 /// rounding reads the 15 significant digits of the value, as Excel does, so 1.005 rounds to 1.01.
-/// A value with 15 or more digits up to that place does not change.
+/// A value with 15 or more digits up to that place does not change. A section with no exponent
+/// takes its digits from `shifted_digits`; this value only serves `@` in a section with digits.
 fn rounded(value: f64, decimals: i32) -> f64 {
     let scale = 10.0_f64.powi(decimals);
     let scaled = to_precision(value * scale, 15);
@@ -92,9 +93,11 @@ fn rounded(value: f64, decimals: i32) -> f64 {
 
 /// IronXL: the whole digits and the digits after the point of the size of `value` times 10 to the
 /// `shift`, rounded to `decimals` digits after the point, half away from zero. The digits are the
-/// 15 significant digits of the value, as Excel reads them, and the shift only moves the point.
-/// So a percent or a comma scale adds no digit noise and never gives inf: 1.7976931348623157E308
-/// with `0%` shows `179769313486232`, then 296 zeros. A zero whole part gives no whole digit, and
+/// 15 significant digits of the value, as Excel reads them, then zeros, and the shift only moves
+/// the point. Every number section with no exponent reads its digits here, also with a shift of 0,
+/// so 12345678901234567 with `0` shows `12345678901234600`. A percent or a comma scale adds no
+/// digit noise and never gives inf: 1.7976931348623157E308 with `0%` shows `179769313486232`, then
+/// 296 zeros, and with `0` it shows `179769313486232`, then 294 zeros. A zero whole part gives no whole digit, and
 /// the digits after the point lose their trailing zeros, as `get_fract_part` gives them.
 fn shifted_digits(value: f64, shift: i32, decimals: i32) -> (Vec<char>, Vec<char>) {
     let size = value.abs();
@@ -901,10 +904,12 @@ fn format_number_with_general(
             }
             let value_abs = value.abs();
             let l_exp = exponent_part.len() as i32;
-            // IronXL: a scaled section with no exponent reads the digits of the value, not the
-            // scaled f64, so a value above 1.8E+308 after the scale shows its digits, not inf.
-            let digit_scale = has_digits && !p.is_scientific && shift != 0;
-            let (int_part, fract_part) = if digit_scale {
+            // IronXL: a section with a digit placeholder and no exponent reads the 15 significant
+            // digits of the value, not the scaled f64, also with no scale, as Excel does. So
+            // 12345678901234567 with `0` shows 12345678901234600, not the 17 digits of the f64,
+            // and a value above 1.8E+308 after the scale shows its digits, not inf.
+            let digit_path = has_digits && !p.is_scientific;
+            let (int_part, fract_part) = if digit_path {
                 shifted_digits(unscaled, shift, p.precision)
             } else {
                 let int_number = if p.precision == 0 {
@@ -933,7 +938,7 @@ fn format_number_with_general(
             // IronXL: the value is rounded to its last digit here, so it shows `-` when it is below
             // zero, as Excel shows -1 for -1 with 0. A value that rounds to zero is -0 and shows no
             // sign. A scientific mantissa is not zero for a value that is not zero.
-            let is_negative = if digit_scale {
+            let is_negative = if digit_path {
                 unscaled < 0.0 && !(int_part.is_empty() && fract_part.is_empty())
             } else {
                 value < 0.0
