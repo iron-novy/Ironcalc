@@ -31,6 +31,7 @@ f_args  => e (',' e)*
 
 use std::collections::HashMap;
 
+use crate::case_fold::same_folded;
 use crate::functions::Function;
 use crate::language::get_default_language;
 use crate::language::get_language;
@@ -457,13 +458,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // IronXL: the index of the sheet `name`, compared without case, as Excel compares sheet names. So a prefix
-    // such as `sheet2!A1` finds the sheet `Sheet2`.
+    // IronXL: the index of the sheet `name`, compared by the simple case fold, as Excel compares sheet names. So a
+    // prefix such as `sheet2!A1` finds the sheet `Sheet2`, and `STRASSE!A1` does not find the sheet `Straße`.
     fn get_sheet_index_by_name(&self, name: &str) -> Option<u32> {
-        let name = name.to_lowercase();
         self.worksheets
             .iter()
-            .position(|sheet| sheet.to_lowercase() == name)
+            .position(|sheet| same_folded(sheet, name))
             .map(|index| index as u32)
     }
 
@@ -925,6 +925,18 @@ impl<'a> Parser<'a> {
                 reference: Box::new(reference),
             };
         }
+        // IronXL: a defined name in scope whose text is also a column, such as `PC`, is the name side of the range
+        // operator before a cell reference: `PC:Sheet2!A2` and `PC:A2`. Without a defined name, the text keeps its
+        // meaning as a column range.
+        if let Some(name) = self.lexer.consume_column_name_side() {
+            let defined_name = self
+                .get_sheet_index_by_name(&self.context.sheet)
+                .and_then(|sheet| self.get_defined_name(&name, sheet));
+            if let Some((scope, formula)) = defined_name {
+                return Node::DefinedNameKind((name, scope, formula));
+            }
+            self.lexer.set_position(start);
+        }
         // IronXL: an unexpected token names the position of its first character, not 0.
         let token_start = self.lexer.get_token_start() as usize;
         let next_token = self.lexer.next_token();
@@ -1139,13 +1151,8 @@ impl<'a> Parser<'a> {
                 Node::NamedVariableKind { name, id: None }
             }
             TokenType::SheetDefinedName { sheet, name } => {
-                // Sheet names compare without case, as in Excel
-                let sheet_lower = sheet.to_lowercase();
-                let sheet_index = self
-                    .worksheets
-                    .iter()
-                    .position(|worksheet| worksheet.to_lowercase() == sheet_lower)
-                    .map(|index| index as u32);
+                // Sheet names compare by the simple case fold, as in Excel
+                let sheet_index = self.get_sheet_index_by_name(&sheet);
                 let formula =
                     sheet_index.and_then(|index| self.get_sheet_defined_name(&name, index));
                 Node::SheetDefinedNameKind {
@@ -1286,9 +1293,8 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let context = &self.context;
-            let sheet = context.sheet.to_lowercase();
             return self.tables.values().find(|table| {
-                table.sheet_name.to_lowercase() == sheet
+                same_folded(&table.sheet_name, &context.sheet)
                     && parse_range(&table.reference).is_ok_and(|(column1, row1, column2, row2)| {
                         (row1..=row2).contains(&context.row)
                             && (column1..=column2).contains(&context.column)

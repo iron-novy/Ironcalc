@@ -37,6 +37,7 @@ use crate::{
     utils as common,
 };
 
+use crate::case_fold::same_folded;
 use crate::formatter::dates::DateSystem;
 use crate::precedents::PrecedentWalk;
 use crate::{cf_types::CfCellResult, tz::Tz};
@@ -241,6 +242,9 @@ pub struct Model<'a> {
     /// IronXL: true while `evaluate_formula_at` runs. A cell then gives its current value, and a formula
     /// cell its current result, without an evaluation, so the model stays as it was.
     pub(crate) read_only: bool,
+    /// IronXL: the rows that a filter of a sheet hides, as (sheet index, 1-based row). The host gives them at runtime.
+    /// `SUBTOTAL` skips a hidden row of this set with every function number, in each column of the row.
+    pub(crate) filtered_rows: HashSet<(u32, i32)>,
 }
 
 // FIXME: Maybe this should be the same as CellReference
@@ -1755,7 +1759,8 @@ impl<'a> Model<'a> {
     pub(crate) fn get_sheet_index_by_name(&self, name: &str) -> Option<u32> {
         let worksheets = &self.workbook.worksheets;
         for (index, worksheet) in worksheets.iter().enumerate() {
-            if worksheet.get_name().to_uppercase() == name.to_uppercase() {
+            // IronXL: sheet names match by the simple case fold, as in Excel.
+            if same_folded(&worksheet.get_name(), name) {
                 return Some(index as u32);
             }
         }
@@ -1867,6 +1872,7 @@ impl<'a> Model<'a> {
             cf_cache: HashMap::new(),
             date_system: DateSystem::default(),
             read_only: false,
+            filtered_rows: HashSet::new(),
         };
 
         model.parse_formulas();
@@ -3719,6 +3725,18 @@ impl<'a> Model<'a> {
         self.workbook
             .worksheet_mut(sheet)?
             .set_row_hidden(row, hidden)
+    }
+
+    /// IronXL: marks a row as filtered: a filter of the sheet hides it. `SUBTOTAL` skips a hidden row that is filtered
+    /// with every function number, from 1 to 11 and from 101 to 111, in each column of the row. A row that is hidden but
+    /// not filtered still counts for 1 to 11. Fails when the sheet or the row is not valid.
+    pub fn set_row_filtered(&mut self, sheet: u32, row: i32) -> Result<(), String> {
+        self.workbook.worksheet(sheet)?;
+        if !is_valid_row(row) {
+            return Err(format!("Row number '{row}' is not valid."));
+        }
+        self.filtered_rows.insert((sheet, row));
+        Ok(())
     }
 
     /// Returns whether a column is hidden
