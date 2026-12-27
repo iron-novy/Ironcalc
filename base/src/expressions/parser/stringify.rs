@@ -1,4 +1,5 @@
 use super::{super::utils::quote_name, Node, Reference};
+use crate::case_fold::same_folded;
 use crate::constants::{LAST_COLUMN, LAST_ROW};
 use crate::expressions::parser::move_formula::to_string_array_node;
 use crate::expressions::parser::static_analysis::remove_redundant_implicit_intersection;
@@ -1235,7 +1236,7 @@ pub(crate) fn rename_sheet_in_node(node: &mut Node, sheet_index: u32, new_name: 
         }
         Node::WrongReferenceKind { sheet_name, .. } => {
             if let Some(name) = sheet_name {
-                if name.to_uppercase() == new_name.to_uppercase() {
+                if same_folded(name, new_name) {
                     *sheet_name = Some(name.to_owned())
                 }
             }
