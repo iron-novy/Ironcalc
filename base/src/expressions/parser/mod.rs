@@ -489,20 +489,25 @@ impl<'a> Parser<'a> {
         if let Some(last) = &self.moved {
             if last.formula == formula && last.sheet == context.sheet {
                 let mut node = last.node.clone();
-                move_relative(&mut node, last.row - context.row, last.column - context.column);
+                move_relative(
+                    &mut node,
+                    last.row - context.row,
+                    last.column - context.column,
+                );
                 return node;
             }
         }
         let node = self.parse(formula, context);
-        self.moved = (self.lexer.is_a1_mode() && !formula.contains('[') && movable(&node)).then(
-            || MovedParse {
-                formula: formula.to_string(),
-                sheet: context.sheet.clone(),
-                row: context.row,
-                column: context.column,
-                node: node.clone(),
-            },
-        );
+        self.moved =
+            (self.lexer.is_a1_mode() && !formula.contains('[') && movable(&node)).then(|| {
+                MovedParse {
+                    formula: formula.to_string(),
+                    sheet: context.sheet.clone(),
+                    row: context.row,
+                    column: context.column,
+                    node: node.clone(),
+                }
+            });
         node
     }
 
