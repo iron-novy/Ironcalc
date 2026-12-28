@@ -71,3 +71,50 @@ fn text_general_moves_the_exponent_when_the_mantissa_rounds_to_ten() {
         ("=TEXT(0,\"General\")", "0"),
     ]);
 }
+
+#[test]
+fn text_general_keeps_four_decimals_for_a_three_digit_exponent() {
+    assert_results(&[
+        ("=TEXT(1.23456789E+100,\"General\")", "1.2346E+100"),
+        ("=TEXT(1.23456789E-100,\"General\")", "1.2346E-100"),
+        ("=TEXT(5E-324,\"General\")", "4.9407E-324"),
+        ("=TEXT(-1.23456789E+100,\"General\")", "-1.2346E+100"),
+        ("=TEXT(1.7976931348623157E308,\"General\")", "1.7977E+308"),
+        ("=TEXT(1E+100,\"General\")", "1E+100"),
+        ("=TEXT(1.23455E+100,\"General\")", "1.2346E+100"),
+    ]);
+}
+
+#[test]
+fn text_general_keeps_five_decimals_for_a_two_digit_exponent() {
+    assert_results(&[
+        ("=TEXT(1.23456789E-10,\"General\")", "1.23457E-10"),
+        ("=TEXT(1.23456789E+99,\"General\")", "1.23457E+99"),
+        ("=TEXT(-1.23456789E-99,\"General\")", "-1.23457E-99"),
+    ]);
+}
+
+#[test]
+fn text_general_takes_the_decimals_from_the_exponent_after_the_rounding() {
+    assert_results(&[
+        ("=TEXT(9.999996E+99,\"General\")", "1E+100"),
+        ("=TEXT(9.99995E-100,\"General\")", "1E-99"),
+        ("=TEXT(9.99994E-100,\"General\")", "9.9999E-100"),
+        ("=TEXT(9.99996E+99,\"General\")", "9.99996E+99"),
+    ]);
+}
+
+#[test]
+fn text_general_sections_keep_four_decimals_for_a_three_digit_exponent() {
+    assert_results(&[
+        ("=TEXT(1.23456789E+100,\"General;General\")", "1.2346E+100"),
+        (
+            "=TEXT(1.23456789E+100,\"\"\"x\"\"General\")",
+            "x1.2346E+100",
+        ),
+        (
+            "=TEXT(-1.23456789E+100,\"[<0]\"\"n\"\"General;General\")",
+            "n1.2346E+100",
+        ),
+    ]);
+}
