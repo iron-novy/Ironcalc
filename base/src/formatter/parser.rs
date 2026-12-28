@@ -218,7 +218,8 @@ fn digit_run_start(tokens: &[TextToken], end: usize) -> usize {
 // denominator the run of places right after it. The run of digit placeholders before the
 // numerator is the whole part. The other tokens must be literal parts: quoted text, a literal, an
 // escaped character, a currency symbol, or a space of `_x` or `*x`. A section with another digit
-// placeholder, or with another digit of a denominator, is invalid.
+// placeholder, with another digit of a denominator, with a denominator that mixes digits from 1 to 9 and digit
+// placeholders, or with a second `/` after the fraction, is invalid.
 fn fraction_part(
     mut tokens: Vec<TextToken>,
     slash: usize,
@@ -257,6 +258,21 @@ fn fraction_part(
         )
     };
     if !before.iter().chain(&between).chain(&after).all(is_literal) {
+        return ParsePart::Error(ErrorPart {});
+    }
+    // IronXL: Excel refuses a fixed denominator with a digit placeholder, as `?/1?`, a digit from 1 to 9 after a digit
+    // placeholder of a denominator, and a second `/` after the fraction, as `# ?/?/`.
+    let fixed = matches!(denominator.first(), Some('1'..='9'));
+    let mixed = denominator.iter().any(|place| match place {
+        '?' | '#' => fixed,
+        '1'..='9' => !fixed,
+        _ => false,
+    });
+    if mixed
+        || after
+            .iter()
+            .any(|token| matches!(token, TextToken::Literal('/')))
+    {
         return ParsePart::Error(ErrorPart {});
     }
     ParsePart::Fraction(FractionPart {

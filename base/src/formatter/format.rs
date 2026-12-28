@@ -280,24 +280,33 @@ fn fraction_literal_text(tokens: &[TextToken]) -> String {
 // IronXL: the most digits of a denominator without a fixed value, as `????/????`.
 const MAX_DENOMINATOR_DIGITS: usize = 4;
 
-/// IronXL: `digits` in the places of `places`: each place without a digit gives a space for `?`,
-/// `0` for `0` before the digits, and nothing for another place. `left` puts those places before
-/// the digits.
-fn in_places(digits: String, places: &[char], left: bool) -> String {
+/// IronXL: `digits` in the places of `places`, as Excel shows a numerator or a whole part: each place without a digit
+/// gives a space for `?`, `0` for `0`, and nothing for `#`, before the digits.
+fn in_places(digits: &str, places: &[char]) -> String {
     let fill: String = places
         .iter()
         .take(places.len().saturating_sub(digits.len()))
         .filter_map(|place| match place {
             '?' => Some(' '),
-            '0' if left => Some('0'),
+            '0' => Some('0'),
             _ => None,
         })
         .collect();
-    if left {
-        fill + &digits
-    } else {
-        digits + &fill
-    }
+    fill + digits
+}
+
+/// IronXL: `digits` in the places of a denominator, as Excel shows it: each place without a digit gives `0` for `0`
+/// before the digits, a space for `?` after the digits, and nothing for `#`. So `# 0/00` of 1.5 gives `1 1/02`, and
+/// `# ??/??` of 1.3333333 gives `1  1/3 `.
+fn in_denominator_places(digits: &str, places: &[char]) -> String {
+    let missing = &places[..places.len().saturating_sub(digits.len())];
+    let zeros: String = missing.iter().filter(|place| **place == '0').collect();
+    let spaces: String = missing
+        .iter()
+        .filter(|place| **place == '?')
+        .map(|_| ' ')
+        .collect();
+    zeros + digits + &spaces
 }
 
 /// IronXL: the numerator and the denominator of the closest fraction to `part` with a denominator
@@ -317,13 +326,13 @@ fn closest_fraction(part: f64, largest: u32) -> (f64, f64) {
     best
 }
 
-/// IronXL: the text of `value` with the fraction section `p`, as Excel shows it: `# ?/?` of 1.75
-/// gives `1 3/4`. A fixed denominator such as `?/8` keeps its denominator. The other denominators
-/// are the closest fraction with at most as many digits as the code, up to 4. With a whole part, a
-/// whole number gives spaces in place of the fraction, a fraction that rounds to 1 carries to the
-/// whole part, and a value below 1 gives no whole part, unless the whole part has a `0`. Without a
-/// whole part, the numerator holds the whole value. A negative value shows `-` at the start when
-/// the text shows a number that is not zero, so -0.01 with `# ?/?` shows `0    `.
+/// IronXL: the text of `value` with the fraction section `p`, as Excel 16 shows it: `# ?/?` of 1.75 gives `1 3/4`. A
+/// fixed denominator such as `?/8` keeps its denominator. The other denominators are the closest fraction with at most
+/// as many digits as the code, up to 4. With a whole part, a whole number gives spaces in place of the fraction, and a
+/// fraction that rounds to 1 carries to the whole part. A zero whole part before a fraction gives its places only, so
+/// `#` gives no digit: `# ?/?` of 0.75 gives ` 3/4`. The text between the whole part and the fraction stays when it is
+/// spaces only: `"x"# "y"?/?` of 0.5 gives `x1/2`. Without a whole part, the numerator holds the whole value. A
+/// negative value shows `-` at the start: `# ?/?` of -0.75 gives `- 3/4`, and of -0.01 gives `-0    `.
 /// See docs/adr/078-spreadsheet-processor-display-text-with-number-formats.md in IronXL.
 fn fraction_text(p: &FractionPart, value: f64) -> String {
     let fixed: Option<f64> = match p.denominator.first() {
@@ -348,23 +357,36 @@ fn fraction_text(p: &FractionPart, value: f64) -> String {
     }
     let blank = p.whole.is_some() && numerator == 0.0;
     let mut text = String::new();
-    if value < 0.0 && (whole > 0.0 || numerator > 0.0) {
+    if value < 0.0 {
         text.push('-');
     }
     text.push_str(&fraction_literal_text(&p.before));
     if let Some(places) = &p.whole {
-        // A value below 1 shows no whole part, unless the whole part has a `0`.
-        if whole != 0.0 || blank || places.contains(&'0') {
-            text.push_str(&in_places(format!("{whole}"), places, true));
+        // A zero whole part before a fraction gives its places only. A whole number shows its digits, also 0.
+        if whole != 0.0 || blank {
+            text.push_str(&in_places(&format!("{whole}"), places));
             text.push_str(&fraction_literal_text(&p.between));
+        } else {
+            let zero = in_places("", places);
+            let spaces_only = p
+                .between
+                .iter()
+                .all(|token| matches!(token, TextToken::Literal(' ')));
+            if !zero.is_empty() || spaces_only {
+                text.push_str(&zero);
+                text.push_str(&fraction_literal_text(&p.between));
+            }
         }
     }
     if blank {
         text.push_str(&" ".repeat(p.numerator.len() + 1 + p.denominator.len()));
     } else {
-        text.push_str(&in_places(format!("{numerator}"), &p.numerator, true));
+        text.push_str(&in_places(&format!("{numerator}"), &p.numerator));
         text.push('/');
-        text.push_str(&in_places(format!("{denominator}"), &p.denominator, false));
+        text.push_str(&in_denominator_places(
+            &format!("{denominator}"),
+            &p.denominator,
+        ));
     }
     text.push_str(&fraction_literal_text(&p.after));
     text
