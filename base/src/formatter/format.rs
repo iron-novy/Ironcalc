@@ -426,16 +426,30 @@ pub fn format_number_with_date_system(
     )
 }
 
+// IronXL: the most UTF-16 code units in a text that `TEXT` gives, as in Excel 16.0.
+const TEXT_MAX_LENGTH: usize = 255;
+
 /// IronXL: formats a number for `TEXT` like `format_number_with_date_system`. A General section
 /// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code of two or
-/// more sections that all hold `@` gives `#VALUE!`, as in Excel: `TEXT(-1.5,"@;@")`.
+/// more sections that all hold `@` gives `#VALUE!`, as in Excel: `TEXT(-1.5,"@;@")`. A text of
+/// more than 255 UTF-16 code units gives `#VALUE!`, as in Excel: `TEXT(1E+300,"0")`. The display
+/// text (`format_number`) keeps the whole text.
 pub fn format_text_number(
     value: f64,
     format: &str,
     locale: &Locale,
     date_system: DateSystem,
 ) -> Formatted {
-    format_number_with_general(value, format, locale, date_system, text_general, true)
+    let formatted =
+        format_number_with_general(value, format, locale, date_system, text_general, true);
+    if formatted.error.is_none() && formatted.text.encode_utf16().count() > TEXT_MAX_LENGTH {
+        return Formatted {
+            text: "#VALUE!".to_owned(),
+            color: None,
+            error: Some("Text too long".to_owned()),
+        };
+    }
+    formatted
 }
 
 // IronXL: whether the section `part` holds `@`, the text of a text value.

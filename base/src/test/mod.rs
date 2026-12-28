@@ -178,6 +178,7 @@ mod test_text_currency_tags;
 mod test_text_empty_code;
 mod test_text_general;
 mod test_text_general_literals;
+mod test_text_length;
 mod test_text_locale_tags;
 mod test_text_long_exponent;
 mod test_text_negative_sign;
