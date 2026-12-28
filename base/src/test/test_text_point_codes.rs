@@ -117,5 +117,8 @@ fn text_of_a_number_with_literal_text_in_a_text_section_is_general() {
         ("=TEXT(-1.5,\"\"\"x\"\"@;@\")", "#VALUE!"),
         ("=TEXT(\"abc\",\"\"\"t:\"\"@\")", "t:abc"),
         ("=TEXT(5,\"\"\"x\"\"General\")", "x5"),
+        ("=TEXT(1.5,\"yyyy@\")", "#VALUE!"),
+        ("=TEXT(-1.5,\"\"\"d:\"\"m/d/yyyy @\")", "#VALUE!"),
+        ("=TEXT(0.25,\"h:mm @\")", "#VALUE!"),
     ]);
 }

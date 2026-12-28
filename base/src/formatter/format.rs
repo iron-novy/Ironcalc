@@ -448,6 +448,11 @@ fn has_raw(part: &ParsePart) -> bool {
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
 }
 
+// IronXL: true when `part` holds a date code and `@`, such as `yyyy@`. Excel refuses such a code.
+fn is_date_with_raw(part: &ParsePart) -> bool {
+    matches!(part, ParsePart::Date(..)) && has_raw(part)
+}
+
 /// IronXL: the section of `parts` for `value`, the value that the section shows, and true when the
 /// section is the only section for a number, as Excel picks them. A number does not use a section
 /// with `@`, nor the fourth section, so the only number section of `0.00;@` serves every number and
@@ -504,7 +509,8 @@ fn general_with_decimal(text: String, locale: &Locale) -> String {
 }
 
 /// IronXL: formats a number; `general` gives the text of a General section. With
-/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`.
+/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`,
+/// and so does a code with a section that holds a date code and `@`.
 /// Else a code with no number section gives the General text of the number, without the literal
 /// text of the section: 0.5 with `"a"@` gives `0.5`.
 fn format_number_with_general(
@@ -551,6 +557,15 @@ fn format_number_with_general(
             text: "#VALUE!".to_owned(),
             color: None,
             error: Some("Only text sections".to_owned()),
+        };
+    }
+    // IronXL: Excel refuses a code with a section that holds a date code and `@`, such as `yyyy@`,
+    // so `TEXT` gives `#VALUE!` for each number with it. The cell path shows the General text.
+    if refuse_only_text_sections && parts.iter().any(is_date_with_raw) {
+        return Formatted {
+            text: "#VALUE!".to_owned(),
+            color: None,
+            error: Some("Date and text in one section".to_owned()),
         };
     }
     // IronXL: a number does not use a section with `@`, nor the fourth section. With no number
