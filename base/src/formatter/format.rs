@@ -200,9 +200,10 @@ fn scaled(form: &str, exponent: i32) -> f64 {
 /// without the sign. A value from 1E-8 to below 1E+11 shows the most decimals that fit: 9 below
 /// 1, so 12.123456789123 shows 12.12345679 and 1234567890.5 shows 1234567891. Each other value,
 /// and a value that rounds to 12 whole digits, shows a mantissa with at most 5 decimals and the
-/// exponent, so 123456789012 shows 1.23457E+11 and 999999999999 shows 1E+12. A 3-digit exponent
-/// leaves 4 decimals, so 1.23456789E+100 shows 1.2346E+100 and 5E-324 shows 4.9407E-324. The
-/// exponent after the rounding decides it, so 9.99995E-100 shows 1E-99. The rounding is half away
+/// exponent, so 123456789012 shows 1.23457E+11 and 999999999999 shows 1E+12. An exponent of 99
+/// or more, with either sign, leaves 4 decimals, as Excel 16 does: 1.234567E+99 shows 1.2346E+99,
+/// 1.23456789E+100 shows 1.2346E+100 and 5E-324 shows 4.9407E-324. The exponent after the rounding
+/// decides it, so 9.99995E-100 shows 1E-99 and 9.999996E+98 shows 1E+99. The rounding is half away
 /// from zero, and the trailing zeros go.
 fn text_general(value: f64) -> String {
     let size = value.abs();
@@ -222,7 +223,7 @@ fn text_general(value: f64) -> String {
         }
     }
     let (_, exponent) = scientific(value, 1, 5);
-    let decimals = if exponent.abs() >= 100 { 4 } else { 5 };
+    let decimals = if exponent.abs() >= 99 { 4 } else { 5 };
     let (mantissa, exponent) = scientific(value, 1, decimals);
     let sign = if exponent < 0 { '-' } else { '+' };
     format!(
