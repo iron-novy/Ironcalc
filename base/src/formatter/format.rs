@@ -331,8 +331,8 @@ fn closest_fraction(part: f64, largest: u32) -> (f64, f64) {
 /// as many digits as the code, up to 4. With a whole part, a whole number gives spaces in place of the fraction, and a
 /// fraction that rounds to 1 carries to the whole part. A zero whole part before a fraction gives its places only, so
 /// `#` gives no digit: `# ?/?` of 0.75 gives ` 3/4`. The text between the whole part and the fraction stays when it is
-/// spaces only: `"x"# "y"?/?` of 0.5 gives `x1/2`. Without a whole part, the numerator holds the whole value. A
-/// negative value shows `-` at the start: `# ?/?` of -0.75 gives `- 3/4`, and of -0.01 gives `-0    `.
+/// spaces only, also in quotes: `"x"# "y"?/?` of 0.5 gives `x1/2`. Without a whole part, the numerator holds the
+/// whole value. A negative value shows `-` at the start: `# ?/?` of -0.75 gives `- 3/4`, and of -0.01 gives `-0    `.
 /// See docs/adr/078-spreadsheet-processor-display-text-with-number-formats.md in IronXL.
 fn fraction_text(p: &FractionPart, value: f64) -> String {
     let fixed: Option<f64> = match p.denominator.first() {
@@ -368,10 +368,11 @@ fn fraction_text(p: &FractionPart, value: f64) -> String {
             text.push_str(&fraction_literal_text(&p.between));
         } else {
             let zero = in_places("", places);
-            let spaces_only = p
-                .between
-                .iter()
-                .all(|token| matches!(token, TextToken::Literal(' ')));
+            let spaces_only = p.between.iter().all(|token| match token {
+                TextToken::Literal(c) => *c == ' ',
+                TextToken::Text(t) => t.chars().all(|c| c == ' '),
+                _ => false,
+            });
             if !zero.is_empty() || spaces_only {
                 text.push_str(&zero);
                 text.push_str(&fraction_literal_text(&p.between));
