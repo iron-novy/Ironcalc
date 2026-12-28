@@ -1028,10 +1028,12 @@ fn format_number_with_general(
             // IronXL: a section with no digit placeholder, such as `@`, does not round the value.
             let has_digits = p.digit_count > 0 || p.precision > 0 || p.is_scientific;
             // IronXL: each `%` moves the point two places to the right, and each scaling comma
-            // three places to the left.
-            let shift = 2 * p.percent - 3 * p.comma;
+            // three places to the left. In a scientific section, a `%` is only text and does not
+            // scale the value, as Excel shows 1234 with `0.00E+00%` as `1.23E+03%`.
+            let percent = if p.is_scientific { 0 } else { p.percent };
+            let shift = 2 * percent - 3 * p.comma;
             let unscaled = value;
-            value = value * 100.0_f64.powi(p.percent) / (1000.0_f64.powi(p.comma));
+            value = value * 100.0_f64.powi(percent) / (1000.0_f64.powi(p.comma));
             let mut exponent_part: Vec<char> = vec![];
             let mut exponent_is_negative = false;
             if p.is_scientific {
@@ -1086,6 +1088,10 @@ fn format_number_with_general(
                 value < 0.0
             };
             let mut needs_period = false;
+            // IronXL: a zero in a scientific section with two or more digit placeholders before
+            // the point shows `0` for each `#` there, as Excel shows 0 with `##0.0E+0` as
+            // `000.0E+0`.
+            let zero_engineering = p.is_scientific && digit_count > 1 && value == 0.0;
 
             for token in tokens {
                 match token {
@@ -1143,9 +1149,14 @@ fn format_number_with_general(
                             if ln <= digit_count {
                                 // The number of digits is less or equal than the number of digit tokens
                                 // i.e. the value is 123 and the format_code is ##### (ln = 3 and digit_count = 5)
-                                if !(number_index < 0 && digit.kind == '#') {
+                                let kind = if zero_engineering && digit.kind == '#' {
+                                    '0'
+                                } else {
+                                    digit.kind
+                                };
+                                if !(number_index < 0 && kind == '#') {
                                     let c = if number_index < 0 {
-                                        if digit.kind == '0' {
+                                        if kind == '0' {
                                             '0'
                                         } else {
                                             // digit.kind = '?'
