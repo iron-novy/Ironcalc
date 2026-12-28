@@ -427,8 +427,10 @@ pub fn format_number_with_date_system(
 }
 
 /// IronXL: formats a number for `TEXT` like `format_number_with_date_system`. A General section
-/// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code of two or
-/// more sections that all hold `@` gives `#VALUE!`, as in Excel: `TEXT(-1.5,"@;@")`.
+/// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code that Excel
+/// refuses gives `#VALUE!`, as in Excel: a code of two or more sections that all hold `@`, as
+/// `TEXT(-1.5,"@;@")`, and a scientific code with no exponent digit placeholder, as
+/// `TEXT(12345,"0.0E+")`.
 pub fn format_text_number(
     value: f64,
     format: &str,
@@ -436,6 +438,15 @@ pub fn format_text_number(
     date_system: DateSystem,
 ) -> Formatted {
     format_number_with_general(value, format, locale, date_system, text_general, true)
+}
+
+// IronXL: whether `part` is a number section with `E+` or `E-` and no digit placeholder after it.
+// A section with `@` serves text values, so this rule does not apply to it.
+fn is_scientific_without_exponent_digits(part: &ParsePart) -> bool {
+    match part {
+        ParsePart::Number(p) => p.is_scientific && p.exponent_digit_count == 0 && !has_raw(part),
+        ParsePart::Date(..) | ParsePart::Error(..) | ParsePart::General(..) => false,
+    }
 }
 
 // IronXL: whether the section `part` holds `@`, the text of a text value.
@@ -496,14 +507,16 @@ fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, b
 }
 
 /// IronXL: formats a number; `general` gives the text of a General section. With
-/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`.
+/// `refuse_codes`, the `TEXT` rules apply: a code that Excel refuses gives `#VALUE!`. These codes
+/// are a code of two or more sections that all hold `@`, and a code with a scientific number
+/// section that has no exponent digit placeholder after `E+` or `E-`.
 fn format_number_with_general(
     value_original: f64,
     format: &str,
     locale: &Locale,
     date_system: DateSystem,
     general: fn(f64) -> String,
-    refuse_only_text_sections: bool,
+    refuse_codes: bool,
 ) -> Formatted {
     let mut parser = Parser::new(format);
     parser.parse();
@@ -536,11 +549,22 @@ fn format_number_with_general(
     }
     // IronXL: Excel refuses a code of two or more sections that all hold `@`, such as `@;@`, so
     // `TEXT` gives `#VALUE!` for each number with it. A code with one `@` section is accepted.
-    if refuse_only_text_sections && parts.len() > 1 && parts.iter().all(has_raw) {
+    if refuse_codes && parts.len() > 1 && parts.iter().all(has_raw) {
         return Formatted {
             text: "#VALUE!".to_owned(),
             color: None,
             error: Some("Only text sections".to_owned()),
+        };
+    }
+    // IronXL: Excel refuses a code with a scientific number section that has no exponent digit
+    // placeholder after `E+` or `E-`, such as `0.0E+`, `0.0E-`, or `#E+`, so `TEXT` gives
+    // `#VALUE!` for each number with it, whichever section the number uses: `0.0E+;0` of 12345
+    // and `0;0.0E+` of -12345. A quoted `"E+"` is text, not an exponent.
+    if refuse_codes && parts.iter().any(is_scientific_without_exponent_digits) {
+        return Formatted {
+            text: "#VALUE!".to_owned(),
+            color: None,
+            error: Some("No exponent digit".to_owned()),
         };
     }
     // IronXL: a condition picks the section, as `number_section` tells. When no section applies to
