@@ -6,6 +6,7 @@ mod test_de_examples;
 mod test_en_examples;
 mod test_fill;
 mod test_fr_examples;
+mod test_fraction;
 mod test_general;
 mod test_letter_case;
 mod test_locale_tags;

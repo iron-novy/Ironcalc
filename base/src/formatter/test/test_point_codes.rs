@@ -158,7 +158,42 @@ fn rounding_reads_fifteen_significant_digits() {
         (0.25, "0.0", "0.3"),
         (2.5, "0", "3"),
         (1.0 / 3.0, "0.0000000000000000000", "0.3333333333333330000"),
-        (123_456_789_012_345_680.0, "0", "123456789012345680"),
+        (123_456_789_012_345_680.0, "0", "123456789012346000"),
+    ]);
+}
+
+// IronXL: a number section with no exponent and no scale shows a value with more than 15
+// significant digits as its 15 significant digits, rounded half away from zero, then zeros, as
+// Excel does. The largest double shows its digits, not inf.
+#[test]
+fn more_than_fifteen_digits_show_fifteen_digits_then_zeros() {
+    let largest = format!("179769313486232{}", "0".repeat(294));
+    let negative_largest = format!("-{largest}");
+    assert_texts(&[
+        (12_345_678_901_234_567.0, "0", "12345678901234600"),
+        (12_345_678_901_234_567.0, "#,##0", "12,345,678,901,234,600"),
+        (-12_345_678_901_234_567.0, "0", "-12345678901234600"),
+        (123_456_789_012_345_678.0, "0.00", "123456789012346000.00"),
+        (1_234_567_890_123_456.7, "0.0", "1234567890123460.0"),
+        (99_999_999_999_999_950.0, "0", "100000000000000000"),
+        (f64::MAX, "0", &largest),
+        (-f64::MAX, "0", &negative_largest),
+    ]);
+}
+
+// IronXL: the 15-digit path keeps the texts of short values, of a scale and of an exponent.
+#[test]
+fn fifteen_digit_path_keeps_short_scaled_and_scientific_texts() {
+    assert_texts(&[
+        (1.005, "0.00", "1.01"),
+        (0.1, "0.000000000000000000", "0.100000000000000000"),
+        (-0.4, "0", "0"),
+        (-0.5, "0", "-1"),
+        (123_456_789_012_345.0, "0", "123456789012345"),
+        (0.0, "0.00", "0.00"),
+        (1234.5, "#,##0.0", "1,234.5"),
+        (12_345_678_901_234_567.0, "0%", "1234567890123460000%"),
+        (12_345_678_901_234_567.0, "0.0E+0", "1.2E+16"),
     ]);
 }
 
