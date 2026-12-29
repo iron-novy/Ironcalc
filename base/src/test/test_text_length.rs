@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
-// IronXL: TEXT of a number gives #VALUE! when its text has more than 255 UTF-16 code units, as
-// Excel 16.0 does. A text of 255 or fewer code units does not change. The display text of a
-// cell (`format_number`) keeps the whole text.
+// IronXL: TEXT gives #VALUE! when its text has more than 255 UTF-16 code units, as Excel 16.0
+// does, for a number and for a text. A text of 255 or fewer code units does not change. The
+// display text of a cell (`format_number`) keeps the whole text.
 
 use crate::{formatter::format::format_number, locale::get_locale, test::util::new_empty_model};
 
@@ -97,4 +97,35 @@ fn the_display_text_keeps_the_whole_text() {
             .len(),
         312
     );
+}
+
+#[test]
+fn a_text_value_uses_the_same_rule() {
+    let a_255 = "a".repeat(255);
+    let a_245_x_10 = format!("{}{}", "a".repeat(245), "x".repeat(10));
+    assert_results(&[
+        ("=TEXT(REPT(\"a\",255),\"@\")", &a_255),
+        ("=TEXT(REPT(\"a\",256),\"@\")", "#VALUE!"),
+        (
+            "=TEXT(REPT(\"a\",245),\"@\"\"xxxxxxxxxx\"\"\")",
+            &a_245_x_10,
+        ),
+        ("=TEXT(REPT(\"a\",250),\"@\"\"xxxxxxxxxx\"\"\")", "#VALUE!"),
+        ("=TEXT(REPT(\"a\",256),\"0\")", "#VALUE!"),
+        ("=TEXT(\"abc\",\"@\"\"x\"\"\")", "abcx"),
+    ]);
+}
+
+#[test]
+fn each_text_item_of_an_array_uses_the_same_rule() {
+    assert_results(&[
+        (
+            "=INDEX(TEXT(CHOOSE({1,2},REPT(\"a\",255),REPT(\"a\",256)),\"@\"),1,1)",
+            &"a".repeat(255),
+        ),
+        (
+            "=INDEX(TEXT(CHOOSE({1,2},REPT(\"a\",255),REPT(\"a\",256)),\"@\"),1,2)",
+            "#VALUE!",
+        ),
+    ]);
 }
