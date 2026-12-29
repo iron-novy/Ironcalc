@@ -7,7 +7,7 @@ use super::{
         date_of_serial, date_text_serial, weekday_of_serial, DateSystem, DATE_OUT_OF_RANGE_MESSAGE,
     },
     lexer::{Compare, Lexer, Token},
-    parser::{ParsePart, Parser, TextToken},
+    parser::{FractionPart, ParsePart, Parser, TextToken},
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -80,7 +80,8 @@ fn get_fract_part(value: f64, precision: i32, int_len: usize) -> Vec<char> {
 
 /// IronXL: `value` rounded to `decimals` digits after the point, half away from zero. The
 /// rounding reads the 15 significant digits of the value, as Excel does, so 1.005 rounds to 1.01.
-/// A value with 15 or more digits up to that place does not change.
+/// A value with 15 or more digits up to that place does not change. A section with no exponent
+/// takes its digits from `shifted_digits`; this value only serves `@` in a section with digits.
 fn rounded(value: f64, decimals: i32) -> f64 {
     let scale = 10.0_f64.powi(decimals);
     let scaled = to_precision(value * scale, 15);
@@ -92,9 +93,11 @@ fn rounded(value: f64, decimals: i32) -> f64 {
 
 /// IronXL: the whole digits and the digits after the point of the size of `value` times 10 to the
 /// `shift`, rounded to `decimals` digits after the point, half away from zero. The digits are the
-/// 15 significant digits of the value, as Excel reads them, and the shift only moves the point.
-/// So a percent or a comma scale adds no digit noise and never gives inf: 1.7976931348623157E308
-/// with `0%` shows `179769313486232`, then 296 zeros. A zero whole part gives no whole digit, and
+/// 15 significant digits of the value, as Excel reads them, then zeros, and the shift only moves
+/// the point. Every number section with no exponent reads its digits here, also with a shift of 0,
+/// so 12345678901234567 with `0` shows `12345678901234600`. A percent or a comma scale adds no
+/// digit noise and never gives inf: 1.7976931348623157E308 with `0%` shows `179769313486232`, then
+/// 296 zeros, and with `0` it shows `179769313486232`, then 294 zeros. A zero whole part gives no whole digit, and
 /// the digits after the point lose their trailing zeros, as `get_fract_part` gives them.
 fn shifted_digits(value: f64, shift: i32, decimals: i32) -> (Vec<char>, Vec<char>) {
     let size = value.abs();
@@ -200,8 +203,11 @@ fn scaled(form: &str, exponent: i32) -> f64 {
 /// without the sign. A value from 1E-8 to below 1E+11 shows the most decimals that fit: 9 below
 /// 1, so 12.123456789123 shows 12.12345679 and 1234567890.5 shows 1234567891. Each other value,
 /// and a value that rounds to 12 whole digits, shows a mantissa with at most 5 decimals and the
-/// exponent, so 123456789012 shows 1.23457E+11 and 999999999999 shows 1E+12. The rounding is half
-/// away from zero, and the trailing zeros go.
+/// exponent, so 123456789012 shows 1.23457E+11 and 999999999999 shows 1E+12. An exponent of 99
+/// or more, with either sign, leaves 4 decimals, as Excel 16 does: 1.234567E+99 shows 1.2346E+99,
+/// 1.23456789E+100 shows 1.2346E+100 and 5E-324 shows 4.9407E-324. The exponent after the rounding
+/// decides it, so 9.99995E-100 shows 1E-99 and 9.999996E+98 shows 1E+99. The rounding is half away
+/// from zero, and the trailing zeros go.
 fn text_general(value: f64) -> String {
     let size = value.abs();
     if size == 0.0 {
@@ -219,11 +225,13 @@ fn text_general(value: f64) -> String {
             return without_trailing_zeros(format!("{fixed:.0$}", decimals as usize));
         }
     }
-    let (mantissa, exponent) = scientific(value, 1, 5);
+    let (_, exponent) = scientific(value, 1, 5);
+    let decimals = if exponent.abs() >= 99 { 4 } else { 5 };
+    let (mantissa, exponent) = scientific(value, 1, decimals);
     let sign = if exponent < 0 { '-' } else { '+' };
     format!(
         "{}E{sign}{:02}",
-        without_trailing_zeros(format!("{mantissa:.5}")),
+        without_trailing_zeros(format!("{mantissa:.0$}", decimals as usize)),
         exponent.abs()
     )
 }
@@ -261,6 +269,136 @@ fn literal_text(tokens: &[TextToken]) -> String {
             _ => " ".to_string(),
         })
         .collect()
+}
+
+// IronXL: the text of the literal parts of a fraction section. `_x` gives one space and `*x` gives
+// nothing, as Excel `TEXT` does. So `TEXT` gives the IronXL display text of a fraction section.
+fn fraction_literal_text(tokens: &[TextToken]) -> String {
+    tokens
+        .iter()
+        .map(|token| match token {
+            TextToken::Literal(c) => c.to_string(),
+            TextToken::Text(t) => t.clone(),
+            TextToken::Spacer(_) => String::new(),
+            _ => " ".to_string(),
+        })
+        .collect()
+}
+
+// IronXL: the most digits of a denominator without a fixed value, as `????/????`.
+const MAX_DENOMINATOR_DIGITS: usize = 4;
+
+/// IronXL: `digits` in the places of `places`, as Excel shows a numerator or a whole part: each place without a digit
+/// gives a space for `?`, `0` for `0`, and nothing for `#`, before the digits.
+fn in_places(digits: &str, places: &[char]) -> String {
+    let fill: String = places
+        .iter()
+        .take(places.len().saturating_sub(digits.len()))
+        .filter_map(|place| match place {
+            '?' => Some(' '),
+            '0' => Some('0'),
+            _ => None,
+        })
+        .collect();
+    fill + digits
+}
+
+/// IronXL: `digits` in the places of a denominator, as Excel shows it: each place without a digit gives `0` for `0`
+/// before the digits, a space for `?` after the digits, and nothing for `#`. So `# 0/00` of 1.5 gives `1 1/02`, and
+/// `# ??/??` of 1.3333333 gives `1  1/3 `.
+fn in_denominator_places(digits: &str, places: &[char]) -> String {
+    let missing = &places[..places.len().saturating_sub(digits.len())];
+    let zeros: String = missing.iter().filter(|place| **place == '0').collect();
+    let spaces: String = missing
+        .iter()
+        .filter(|place| **place == '?')
+        .map(|_| ' ')
+        .collect();
+    zeros + digits + &spaces
+}
+
+/// IronXL: the numerator and the denominator of the closest fraction to `part` with a denominator
+/// from 1 to `largest`. The smaller denominator wins a tie.
+fn closest_fraction(part: f64, largest: u32) -> (f64, f64) {
+    let mut best = (part.round(), 1.0);
+    let mut best_error = (part - best.0).abs();
+    for denominator in 2..=largest {
+        let denominator = f64::from(denominator);
+        let numerator = (part * denominator).round();
+        let error = (part - numerator / denominator).abs();
+        if error < best_error {
+            best = (numerator, denominator);
+            best_error = error;
+        }
+    }
+    best
+}
+
+/// IronXL: the text of `value` with the fraction section `p`, as Excel 16 shows it: `# ?/?` of 1.75 gives `1 3/4`. A
+/// fixed denominator such as `?/8` keeps its denominator. The other denominators are the closest fraction with at most
+/// as many digits as the code, up to 4. With a whole part, a whole number gives spaces in place of the fraction, and a
+/// fraction that rounds to 1 carries to the whole part. A zero whole part before a fraction gives its places only, so
+/// `#` gives no digit: `# ?/?` of 0.75 gives ` 3/4`. The text between the whole part and the fraction stays when it is
+/// spaces only, also in quotes: `"x"# "y"?/?` of 0.5 gives `x1/2`. Without a whole part, the numerator holds the
+/// whole value. A negative value shows `-` at the start: `# ?/?` of -0.75 gives `- 3/4`, and of -0.01 gives `-0    `.
+/// See docs/adr/078-spreadsheet-processor-display-text-with-number-formats.md in IronXL.
+fn fraction_text(p: &FractionPart, value: f64) -> String {
+    let fixed: Option<f64> = match p.denominator.first() {
+        Some('1'..='9') => p.denominator.iter().collect::<String>().parse().ok(),
+        _ => None,
+    };
+    let size = value.abs();
+    let (mut whole, part) = match p.whole {
+        Some(_) => (size.trunc(), size.fract()),
+        None => (0.0, size),
+    };
+    let (mut numerator, denominator) = match fixed {
+        Some(denominator) => ((part * denominator).round(), denominator),
+        None => closest_fraction(
+            part,
+            10_u32.pow(p.denominator.len().min(MAX_DENOMINATOR_DIGITS) as u32) - 1,
+        ),
+    };
+    if p.whole.is_some() && numerator == denominator {
+        whole += 1.0;
+        numerator = 0.0;
+    }
+    let blank = p.whole.is_some() && numerator == 0.0;
+    let mut text = String::new();
+    if value < 0.0 {
+        text.push('-');
+    }
+    text.push_str(&fraction_literal_text(&p.before));
+    if let Some(places) = &p.whole {
+        // A zero whole part before a fraction gives its places only. A whole number shows its digits, also 0.
+        if whole != 0.0 || blank {
+            text.push_str(&in_places(&format!("{whole}"), places));
+            text.push_str(&fraction_literal_text(&p.between));
+        } else {
+            let zero = in_places("", places);
+            let spaces_only = p.between.iter().all(|token| match token {
+                TextToken::Literal(c) => *c == ' ',
+                TextToken::Text(t) => t.chars().all(|c| c == ' '),
+                _ => false,
+            });
+            if !zero.is_empty() || spaces_only {
+                text.push_str(&zero);
+                text.push_str(&fraction_literal_text(&p.between));
+            }
+        }
+    }
+    if blank {
+        text.push_str(&" ".repeat(p.numerator.len() + 1 + p.denominator.len()));
+    } else {
+        text.push_str(&in_places(&format!("{numerator}"), &p.numerator));
+        text.push('/');
+        text.push_str(&in_denominator_places(
+            &format!("{denominator}"),
+            &p.denominator,
+        ));
+    }
+    text.push_str(&fraction_literal_text(&p.after));
+    text
 }
 
 /// IronXL: `text` without the zeros at the end of its decimals, and without a point at the end.
@@ -426,16 +564,37 @@ pub fn format_number_with_date_system(
     )
 }
 
+// IronXL: the most UTF-16 code units in a text that `TEXT` gives, as in Excel 16.0.
+const TEXT_MAX_LENGTH: usize = 255;
+
+/// IronXL: whether `text` is too long to be a result of `TEXT`: it has more than 255 UTF-16 code
+/// units, as in Excel 16.0. The number path (`format_text_number`) and the text path of `TEXT`
+/// use this one check: `TEXT(1E+300,"0")` and `TEXT(REPT("a",256),"@")` give `#VALUE!`.
+pub fn is_text_too_long(text: &str) -> bool {
+    text.encode_utf16().count() > TEXT_MAX_LENGTH
+}
+
 /// IronXL: formats a number for `TEXT` like `format_number_with_date_system`. A General section
 /// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code of two or
-/// more sections that all hold `@` gives `#VALUE!`, as in Excel: `TEXT(-1.5,"@;@")`.
+/// more sections that all hold `@` gives `#VALUE!`, as in Excel: `TEXT(-1.5,"@;@")`. A text of
+/// more than 255 UTF-16 code units gives `#VALUE!`, as in Excel: `TEXT(1E+300,"0")`. The display
+/// text (`format_number`) keeps the whole text.
 pub fn format_text_number(
     value: f64,
     format: &str,
     locale: &Locale,
     date_system: DateSystem,
 ) -> Formatted {
-    format_number_with_general(value, format, locale, date_system, text_general, true)
+    let formatted =
+        format_number_with_general(value, format, locale, date_system, text_general, true);
+    if formatted.error.is_none() && is_text_too_long(&formatted.text) {
+        return Formatted {
+            text: "#VALUE!".to_owned(),
+            color: None,
+            error: Some("Text too long".to_owned()),
+        };
+    }
+    formatted
 }
 
 // IronXL: whether the section `part` holds `@`, the text of a text value.
@@ -443,16 +602,21 @@ fn has_raw(part: &ParsePart) -> bool {
     let tokens = match part {
         ParsePart::Number(p) => &p.tokens,
         ParsePart::Date(p) => &p.tokens,
-        ParsePart::Error(..) | ParsePart::General(..) => return false,
+        ParsePart::Error(..) | ParsePart::General(..) | ParsePart::Fraction(..) => return false,
     };
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
+}
+
+// IronXL: true when `part` holds a date code and `@`, such as `yyyy@`. Excel refuses such a code.
+fn is_date_with_raw(part: &ParsePart) -> bool {
+    matches!(part, ParsePart::Date(..)) && has_raw(part)
 }
 
 /// IronXL: the section of `parts` for `value`, the value that the section shows, and true when the
 /// section is the only section for a number, as Excel picks them. A number does not use a section
 /// with `@`, nor the fourth section, so the only number section of `0.00;@` serves every number and
-/// keeps the sign. A code with only `@` sections uses its first section for every number, and the
-/// value keeps its sign, so -1.5 with `@;@` shows `-1.5` on the cell path. With no
+/// keeps the sign. None for a code with no number section; the caller shows the General text of
+/// the number for it, so -1.5 with `@;@` shows `-1.5` on the cell path. With no
 /// condition, a positive number uses the first section, a negative number the second with its
 /// absolute value, and zero the third; with two sections, zero uses the first. A condition such as
 /// `[>=1000]` picks the first or the second section when it holds, else the next section. In a
@@ -465,10 +629,7 @@ fn has_raw(part: &ParsePart) -> bool {
 /// second holds for every value when no section follows. None when no section applies, as for 2
 /// with `[>3]0;[>10]0`.
 fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, bool)> {
-    let mut numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
-    if numbers.is_empty() {
-        numbers = parts.iter().take(1).collect();
-    }
+    let numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
     let holds = |part: &ParsePart| {
         part.condition()
             .map(|(compare, limit)| compare.holds(value, *limit))
@@ -497,12 +658,26 @@ fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, b
         // One section with a condition shows the absolute value, or the value with its sign for `<>`.
         [only] if holds(only).is_some() => Some((only, shown(only), false)),
         // One section serves every number.
-        _ => Some((numbers[0], value, true)),
+        [only] => Some((only, value, true)),
+        // No number section: the caller shows the General text.
+        [] => None,
+    }
+}
+
+// IronXL: the General text `text` with the decimal separator of `locale`.
+fn general_with_decimal(text: String, locale: &Locale) -> String {
+    if locale.numbers.symbols.decimal != "." {
+        text.replace('.', &locale.numbers.symbols.decimal.to_string())
+    } else {
+        text
     }
 }
 
 /// IronXL: formats a number; `general` gives the text of a General section. With
-/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`.
+/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`,
+/// and so does a code with a section that holds a date code and `@`.
+/// Else a code with no number section gives the General text of the number, without the literal
+/// text of the section: 0.5 with `"a"@` gives `0.5`.
 fn format_number_with_general(
     value_original: f64,
     format: &str,
@@ -549,6 +724,25 @@ fn format_number_with_general(
             error: Some("Only text sections".to_owned()),
         };
     }
+    // IronXL: Excel refuses a code with a section that holds a date code and `@`, such as `yyyy@`,
+    // so `TEXT` gives `#VALUE!` for each number with it. The cell path shows the General text.
+    if refuse_only_text_sections && parts.iter().any(is_date_with_raw) {
+        return Formatted {
+            text: "#VALUE!".to_owned(),
+            color: None,
+            error: Some("Date and text in one section".to_owned()),
+        };
+    }
+    // IronXL: a number does not use a section with `@`, nor the fourth section. With no number
+    // section left, a number shows its General text with its sign, and the literal text of the
+    // section is not shown, as Excel 16.0 shows 0.5 with `"a"@` as `0.5` in the cell and in `TEXT`.
+    if parts.iter().take(3).all(has_raw) {
+        return Formatted {
+            text: general_with_decimal(general(value_original), locale),
+            color: None,
+            error: None,
+        };
+    }
     // IronXL: a condition picks the section, as `number_section` tells. When no section applies to
     // the value, the code cannot show it.
     let Some((part, shown, only)) = number_section(&parts, value_original) else {
@@ -565,12 +759,13 @@ fn format_number_with_general(
             color: None,
             error: Some("Problem parsing format string".to_owned()),
         },
+        ParsePart::Fraction(p) => Formatted {
+            text: fraction_text(p, value),
+            color: p.color,
+            error: None,
+        },
         ParsePart::General(p) => {
-            let mut general_text = general(value);
-            if locale.numbers.symbols.decimal != "." {
-                general_text =
-                    general_text.replace('.', &locale.numbers.symbols.decimal.to_string());
-            }
+            let general_text = general_with_decimal(general(value), locale);
             // IronXL: the literal parts of the section go before and after the General text, as
             // Excel shows 5 with `"x"General` as `x5`. The General text keeps the sign of a value
             // of a code with one section.
@@ -647,6 +842,8 @@ fn format_number_with_general(
                     }
                     TextToken::Digit(_) => {}
                     TextToken::Period => {}
+                    // A digit of a fixed denominator is only in a fraction section.
+                    TextToken::Denominator(_) => {}
                     TextToken::Day => match date {
                         Some(date) => {
                             let day = date.day() as usize;
@@ -907,10 +1104,12 @@ fn format_number_with_general(
             }
             let value_abs = value.abs();
             let l_exp = exponent_part.len() as i32;
-            // IronXL: a scaled section with no exponent reads the digits of the value, not the
-            // scaled f64, so a value above 1.8E+308 after the scale shows its digits, not inf.
-            let digit_scale = has_digits && !p.is_scientific && shift != 0;
-            let (int_part, fract_part) = if digit_scale {
+            // IronXL: a section with a digit placeholder and no exponent reads the 15 significant
+            // digits of the value, not the scaled f64, also with no scale, as Excel does. So
+            // 12345678901234567 with `0` shows 12345678901234600, not the 17 digits of the f64,
+            // and a value above 1.8E+308 after the scale shows its digits, not inf.
+            let digit_path = has_digits && !p.is_scientific;
+            let (int_part, fract_part) = if digit_path {
                 shifted_digits(unscaled, shift, p.precision)
             } else {
                 let int_number = if p.precision == 0 {
@@ -939,7 +1138,7 @@ fn format_number_with_general(
             // IronXL: the value is rounded to its last digit here, so it shows `-` when it is below
             // zero, as Excel shows -1 for -1 with 0. A value that rounds to zero is -0 and shows no
             // sign. A scientific mantissa is not zero for a value that is not zero.
-            let is_negative = if digit_scale {
+            let is_negative = if digit_path {
                 unscaled < 0.0 && !(int_part.is_empty() && fract_part.is_empty())
             } else {
                 value < 0.0
@@ -1140,6 +1339,8 @@ fn format_number_with_general(
                     TextToken::ElapsedSecond => {}
                     TextToken::ElapsedSecondPadded => {}
                     TextToken::SecondDecimals(_) => {}
+                    // A digit of a fixed denominator is only in a fraction section.
+                    TextToken::Denominator(_) => {}
                 }
             }
             // IronXL: the only section of a code serves every number. A negative value shows `-`
