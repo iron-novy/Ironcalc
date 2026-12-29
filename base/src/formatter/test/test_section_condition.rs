@@ -155,3 +155,68 @@ fn a_not_equal_condition_picks_the_section_and_keeps_the_sign() {
         (-3.0, r#"[=5]"five";0"#, "3"),
     ]);
 }
+
+// IronXL: the Excel 16.0 facts of a code with one number section whose condition does not hold.
+// The code shows the General text of the value with its sign, for every comparator, `<>` too.
+#[test]
+fn one_section_whose_condition_does_not_hold_shows_the_general_text() {
+    assert_texts(&[
+        (5.0, r#"[<>5]"x"0"#, "5"),
+        (5.0, "[<>5]#,##0.00", "5"),
+        (2.0, r#"[>3]"x"0"#, "2"),
+        (2.0, "[>3]#,##0.00", "2"),
+        (-2.0, r#"[>3]"x"0"#, "-2"),
+        (4.0, r#"[<3]"x"0"#, "4"),
+        (2.5, "[=3]0.0", "2.5"),
+        (-2.5, "[>=3]0.0", "-2.5"),
+        (0.0, "[<=-1]0.0", "0"),
+        (1234.5, "[<0]#,##0", "1234.5"),
+        // A condition that holds keeps its section.
+        (5.0, r#"[>3]"x"0"#, "x5"),
+        (2.0, r#"[<3]"x"0"#, "x2"),
+    ]);
+}
+
+// IronXL: the Excel 16.0 rows of `<>` codes for 6, 5, -3, 0, -1, and 1234.5.
+#[test]
+fn not_equal_codes_show_the_excel_text_for_each_value() {
+    let values = [6.0, 5.0, -3.0, 0.0, -1.0, 1234.5];
+    let rows: [(&str, [&str; 6]); 9] = [
+        (
+            r#"[=5]"five";[<>5]0"#,
+            ["6", "five", "-3", "0", "-1", "1235"],
+        ),
+        ("[<>5]0", ["6", "5", "-3", "0", "-1", "1235"]),
+        ("[<>5]0;0", ["6", "5", "-3", "0", "-1", "1235"]),
+        (r#"[<>5]0;"neg""#, ["6", "neg", "-3", "0", "-1", "1235"]),
+        (
+            r#"[<>0]0.0;"zero""#,
+            ["6.0", "5.0", "-3.0", "zero", "-1.0", "1234.5"],
+        ),
+        (r#"[<>-1]0;[=-1]"m""#, ["6", "5", "-3", "0", "m", "1235"]),
+        (
+            r#"[=5]"five";[<>5]0;"z""#,
+            ["6", "five", "-3", "0", "-1", "1235"],
+        ),
+        (r#"[<>5]0;[=5]"f""#, ["6", "f", "-3", "0", "-1", "1235"]),
+        (
+            "[<>5]#,##0.00",
+            ["6.00", "5", "-3.00", "0.00", "-1.00", "1,234.50"],
+        ),
+    ];
+    for (code, texts) in rows {
+        let cases: Vec<(f64, &str, &str)> = values
+            .iter()
+            .zip(texts)
+            .map(|(&value, text)| (value, code, text))
+            .collect();
+        assert_texts(&cases);
+    }
+    assert_texts(&[
+        (6.0, r#"[<>5]"x"0"#, "x6"),
+        (-3.0, r#"[<>5]"x"0"#, "-x3"),
+        (0.0, r#"[<>5]"x"0"#, "x0"),
+        (-1.0, r#"[<>5]"x"0"#, "-x1"),
+        (1234.5, r#"[<>5]"x"0"#, "x1235"),
+    ]);
+}

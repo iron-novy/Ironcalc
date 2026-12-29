@@ -46,3 +46,17 @@ fn text_gives_value_for_a_broken_not_equal_condition() {
         ("=TEXT(5,\"[><5]0\")", "#VALUE!"),
     ]);
 }
+
+#[test]
+fn text_of_one_section_whose_condition_does_not_hold_is_the_general_text() {
+    assert_results(&[
+        ("=TEXT(5,\"[<>5]\"\"x\"\"0\")", "5"),
+        ("=TEXT(5,\"[<>5]#,##0.00\")", "5"),
+        ("=TEXT(2,\"[>3]\"\"x\"\"0\")", "2"),
+        ("=TEXT(2,\"[>3]#,##0.00\")", "2"),
+        ("=TEXT(-2,\"[>3]\"\"x\"\"0\")", "-2"),
+        ("=TEXT(4,\"[<3]\"\"x\"\"0\")", "4"),
+        ("=TEXT(2.5,\"[=3]0.0\")", "2.5"),
+        ("=TEXT(6,\"[<>5]\"\"x\"\"0\")", "x6"),
+    ]);
+}
