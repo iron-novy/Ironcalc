@@ -177,6 +177,7 @@ mod test_subtotal_filtered_rows;
 mod test_subtotal_hidden_rows;
 mod test_text_currency_tags;
 mod test_text_empty_code;
+mod test_text_fill;
 mod test_text_general;
 mod test_text_general_literals;
 mod test_text_length;
