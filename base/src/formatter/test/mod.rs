@@ -4,6 +4,7 @@ mod test_date_leading_white_space;
 mod test_dates;
 mod test_de_examples;
 mod test_en_examples;
+mod test_fill;
 mod test_fr_examples;
 mod test_general;
 mod test_letter_case;

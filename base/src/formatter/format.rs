@@ -250,14 +250,15 @@ fn cell_general(value: f64) -> String {
     )
 }
 
-/// IronXL: the text of the literal parts of a General section. A space of `_x` or `*x` gives one
-/// space, as for a number.
+/// IronXL: the text of the literal parts of a General section. A space of `_x` gives one space,
+/// and a fill `*x` gives nothing, as in Excel `TEXT`.
 fn literal_text(tokens: &[TextToken]) -> String {
     tokens
         .iter()
         .map(|token| match token {
             TextToken::Literal(c) => c.to_string(),
             TextToken::Text(t) => t.clone(),
+            TextToken::Spacer(_) => String::new(),
             _ => " ".to_string(),
         })
         .collect()
@@ -358,9 +359,9 @@ pub fn text_function_code(code: &str) -> String {
 
 /// IronXL: the text that the code `format` shows for the text `value`, as Excel shows it. The text
 /// section is the fourth section, or the only section when it holds `@`. Quoted text and literals
-/// show as they are, `@` shows `value`, and `_x` and `*x` show one space, as for a number. A color
-/// shows nothing, and an empty fourth section shows an empty text. None when the code has no text
-/// section, or the section holds a token for a number or a date, such as `0`.
+/// show as they are, `@` shows `value`, `_x` shows one space, and a fill `*x` shows nothing, as for
+/// a number. A color shows nothing, and an empty fourth section shows an empty text. None when the
+/// code has no text section, or the section holds a token for a number or a date, such as `0`.
 pub fn format_text(value: &str, format: &str) -> Option<String> {
     let mut parser = Parser::new(format);
     parser.parse();
@@ -382,7 +383,9 @@ pub fn format_text(value: &str, format: &str) -> Option<String> {
         match token {
             TextToken::Literal(c) => text.push(*c),
             TextToken::Text(t) => text.push_str(t),
-            TextToken::Ghost(_) | TextToken::Spacer(_) => text.push(' '),
+            TextToken::Ghost(_) => text.push(' '),
+            // IronXL: a fill `*x` gives nothing, as in Excel `TEXT`.
+            TextToken::Spacer(_) => {}
             TextToken::Raw => text.push_str(value),
             _ => return None,
         }
@@ -632,9 +635,8 @@ fn format_number_with_general(
                         text = format!("{text} ");
                     }
                     TextToken::Spacer(_) => {
-                        // we just leave a whitespace
-                        // This is what the TEXT function does
-                        text = format!("{text} ");
+                        // IronXL: a fill `*x` gives nothing, as in Excel `TEXT`. The text has
+                        // no column width to fill.
                     }
                     TextToken::Raw => {
                         text = format!("{text}{value}");
@@ -954,9 +956,8 @@ fn format_number_with_general(
                         text = format!("{text} ");
                     }
                     TextToken::Spacer(_) => {
-                        // we just leave a whitespace
-                        // This is what the TEXT function does
-                        text = format!("{text} ");
+                        // IronXL: a fill `*x` gives nothing, as in Excel `TEXT`. The text has
+                        // no column width to fill.
                     }
                     TextToken::Raw => {
                         // IronXL: `@` in a section with no digit placeholder shows the General text
