@@ -6,7 +6,7 @@ use super::{
     dates::{
         date_of_serial, date_text_serial, weekday_of_serial, DateSystem, DATE_OUT_OF_RANGE_MESSAGE,
     },
-    lexer::{Lexer, Token},
+    lexer::{Compare, Lexer, Token},
     parser::{ParsePart, Parser, TextToken},
 };
 
@@ -459,6 +459,8 @@ fn has_raw(part: &ParsePart) -> bool {
 /// code with a condition, the first and the second section show the absolute value, also when the
 /// code has one section, and the third section shows the value with its sign, as Excel 16.0 shows
 /// -5 with `[<0]"n"0;0` as `n5` and -1 with `[<-2]"lo";[>2]"hi";0` as `-1`. A first or second
+/// section with a `<>` condition shows the value with its sign, as Excel 16.0 shows -3 with
+/// `[=5]"five";[<>5]0` as `-3`. A first or second
 /// section without a condition holds for a value of zero or above, and for a negative value; the
 /// second holds for every value when no section follows. None when no section applies, as for 2
 /// with `[>3]0;[>10]0`.
@@ -471,6 +473,10 @@ fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, b
         part.condition()
             .map(|(compare, limit)| compare.holds(value, *limit))
     };
+    let shown = |part: &ParsePart| match part.condition() {
+        Some((Compare::NotEqual, _)) => value,
+        _ => value.abs(),
+    };
     match numbers[..] {
         [first, second, ref rest @ ..] => match (holds(first), holds(second)) {
             (None, None) if value > 0.0 || (value == 0.0 && rest.is_empty()) => {
@@ -480,16 +486,16 @@ fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, b
             (None, None) => rest.first().map(|third| (*third, 0.0, false)),
             (first_holds, second_holds) => {
                 if first_holds.unwrap_or(value >= 0.0) {
-                    Some((first, value.abs(), false))
+                    Some((first, shown(first), false))
                 } else if second_holds.unwrap_or(rest.is_empty() || value < 0.0) {
-                    Some((second, value.abs(), false))
+                    Some((second, shown(second), false))
                 } else {
                     rest.first().map(|third| (*third, value, false))
                 }
             }
         },
-        // One section with a condition shows the absolute value.
-        [only] if holds(only).is_some() => Some((only, value.abs(), false)),
+        // One section with a condition shows the absolute value, or the value with its sign for `<>`.
+        [only] if holds(only).is_some() => Some((only, shown(only), false)),
         // One section serves every number.
         _ => Some((numbers[0], value, true)),
     }

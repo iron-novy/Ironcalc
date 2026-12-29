@@ -61,6 +61,8 @@ pub enum Compare {
     GreaterThan,
     LessOrEqualThan,
     GreaterOrEqualThan,
+    // IronXL: `<>`, as in `[<>5]`.
+    NotEqual,
 }
 
 impl Compare {
@@ -72,6 +74,7 @@ impl Compare {
             Compare::GreaterThan => value > limit,
             Compare::LessOrEqualThan => value <= limit,
             Compare::GreaterOrEqualThan => value >= limit,
+            Compare::NotEqual => value != limit,
         }
     }
 }
@@ -275,14 +278,21 @@ impl Lexer {
     fn consume_condition(&mut self) -> Option<(Compare, f64)> {
         let cmp;
         match self.read_next_char() {
-            Some('<') => {
-                if let Some('=') = self.peek_char() {
+            Some('<') => match self.peek_char() {
+                Some('=') => {
                     self.read_next_char();
                     cmp = Compare::LessOrEqualThan;
-                } else {
+                }
+                // IronXL: Excel reads `<>` (not equal) in a condition, so `[<>5]` holds for each
+                // value except 5.
+                Some('>') => {
+                    self.read_next_char();
+                    cmp = Compare::NotEqual;
+                }
+                _ => {
                     cmp = Compare::LessThan;
                 }
-            }
+            },
             Some('>') => {
                 if let Some('=') = self.peek_char() {
                     self.read_next_char();

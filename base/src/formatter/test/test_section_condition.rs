@@ -136,3 +136,22 @@ fn a_code_without_a_condition_keeps_its_text() {
         (-0.0, "0;0;0.0", "0.0"),
     ]);
 }
+
+// IronXL: the Excel 16.0 facts of `<>`. A section that `<>` picks shows the value with its sign,
+// so -3 with `[=5]"five";[<>5]0` gives `-3`. A section that another condition picks keeps the
+// absolute value.
+#[test]
+fn a_not_equal_condition_picks_the_section_and_keeps_the_sign() {
+    assert_texts(&[
+        (6.0, r#"[=5]"five";[<>5]0"#, "6"),
+        (5.0, r#"[=5]"five";[<>5]0"#, "five"),
+        (-3.0, r#"[=5]"five";[<>5]0"#, "-3"),
+        (5.0, r#"[<>5]0;"other""#, "other"),
+        (7.0, r#"[<>5]0;"other""#, "7"),
+        (-7.0, r#"[<>5]0;"other""#, "-7"),
+        (-3.0, "[<>5]0", "-3"),
+        (-5.0, "[<0]0;0", "5"),
+        (-5.0, r#"[>=0]0;[<0]"n"0"#, "n5"),
+        (-3.0, r#"[=5]"five";0"#, "3"),
+    ]);
+}
