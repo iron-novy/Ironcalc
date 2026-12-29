@@ -1668,6 +1668,25 @@ pub(crate) fn parse_date_time(
     ))
 }
 
+/// IronXL: reads a date and time text as `parse_date_time` does, and gives only the fraction of the
+/// day of its time part. `TIMEVALUE` uses it, because Excel ignores the date part of the text. The
+/// date part must be a date that `parse_date` reads, so `2/29/1900 10:00` gives the fraction of
+/// `10:00` in a 1900 workbook. The time part comes from `parse_time` directly, not from the serial
+/// number minus its integer part, so it is equal to the fraction of the time text alone.
+pub(crate) fn parse_date_time_fraction(
+    value: &str,
+    locale: &Locale,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Result<f64, String> {
+    let (_, (fraction, _)) = parse_date_and_time(
+        value,
+        |date| parse_date(date, locale, date_system, current_year),
+        parse_time,
+    )?;
+    Ok(fraction)
+}
+
 /// IronXL: the whole days that the time text of a `DATEVALUE` text adds to its date, as Excel
 /// (en-US) does: `DATEVALUE("Jan 2020 25:00")` gives 2 January 2020. The grammar is:
 ///
