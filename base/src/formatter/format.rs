@@ -1281,18 +1281,44 @@ fn parse_two_part_date(
         return Ok((serial(day, month, year)?, "d-mmm".to_string()));
     }
     let (month, _) = parse_month_name(first, locale).ok_or_else(error)?;
-    let number = second.parse::<u32>().map_err(|_| error())?;
-    match second.len() {
-        // A month name and a year, such as `Jan 2020`.
-        4 => Ok((serial(1, month, number as i32)?, "mmm-yy".to_string())),
+    parse_month_and_number(month, second, date_system, current_year)
+}
+
+/// IronXL: reads the number after a month, as Excel (en-US) reads `Jan 2020`, `Jan 2`, `1/2020`,
+/// and `1/2`. `number` has ASCII digits only. Gives the date serial number and the date format.
+///
+/// - A 4-digit number is a year. The date is the first day of `month`, such as `Jan 2020` or
+///   `1/2020` for 1 January 2020.
+/// - A number of 1 or 2 digits is that day in `current_year`, such as `Jan 2` or `1/2`. When the
+///   number is not a day of `month` in `current_year`, it is a 2-digit year (see
+///   `two_digit_year`), and the date is the first day of `month`, such as `Jan-32` or `1/32` for
+///   1 January 1932.
+/// - A number of other length is not a date.
+///
+/// `date_text_serial` refuses a date outside the dates of the date system, such as `1/1899`.
+/// `parse_two_part_date` (a month name) and `parse_month_and_day` (a month number) use this rule.
+fn parse_month_and_number(
+    month: u32,
+    number: &str,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Result<(i32, String), String> {
+    let error = || "Not a valid date".to_string();
+    let serial = |day: u32, month: u32, year: i32| {
+        date_text_serial(day, month, year, date_system).map_err(|_| error())
+    };
+    let value = number.parse::<u32>().map_err(|_| error())?;
+    match number.len() {
+        // A month and a year, such as `Jan 2020`.
+        4 => Ok((serial(1, month, value as i32)?, "mmm-yy".to_string())),
         1 | 2 => {
             let year = current_year.ok_or_else(error)?;
-            match serial(number, month, year) {
-                // A month name and a day, such as `Jan 2`.
+            match serial(value, month, year) {
+                // A month and a day, such as `Jan 2`.
                 Ok(day) => Ok((day, "d-mmm".to_string())),
-                // A month name and a 2-digit year, such as `Jan-32`.
+                // A month and a 2-digit year, such as `Jan-32`.
                 Err(_) => Ok((
-                    serial(1, month, two_digit_year(number as i32))?,
+                    serial(1, month, two_digit_year(value as i32))?,
                     "mmm-yy".to_string(),
                 )),
             }
@@ -1328,11 +1354,17 @@ pub(crate) fn parse_two_part_date_text(
     parse_two_part_date(first, second, locale, date_system, current_year)
 }
 
-/// IronXL: reads a month number, `/` and a day number, such as `1/2`, as that day in
-/// `current_year`, as Excel (en-US) does: `=INT("1/2 ")` gives 2 January of the current year. The
-/// parts keep the order of the locale. Each part has 1 or 2 digits. Gives the date serial number and
-/// the format `d-mmm`. `current_year` is the year of the host clock; without it (`None`), the text
-/// does not read as a date.
+/// IronXL: reads two number parts with `/`, such as `1/2`, `1/2020`, or `2/30`, as Excel (en-US)
+/// does. Gives the date serial number and the date format.
+///
+/// - A locale with the month first (en-US) reads a month number of 1 or 2 digits, then the number
+///   after it as `parse_month_and_number` says. So `=INT("1/2 ")` gives 2 January of the current
+///   year, `=INT("1/2020")` gives 1 January 2020, and `=INT("2/30")` gives 1 February 1930.
+/// - A locale with the day first reads a day and a month number, each of 1 or 2 digits, as that day
+///   in `current_year`.
+///
+/// `current_year` is the year of the host clock; without it (`None`), a text that needs the
+/// current year does not read as a date.
 fn parse_month_and_day(
     first: &str,
     second: &str,
@@ -1341,13 +1373,12 @@ fn parse_month_and_day(
     current_year: Option<i32>,
 ) -> Result<(i32, String), String> {
     let error = || "Not a valid date".to_string();
-    let (month_str, day_str) = if locale.dates.date_formats.short.starts_with('d') {
-        (second, first)
-    } else {
-        (first, second)
-    };
-    let (day, _) = parse_day(day_str)?;
-    let (month, _) = parse_month(month_str, locale)?;
+    if !locale.dates.date_formats.short.starts_with('d') {
+        let (month, _) = parse_month(first, locale)?;
+        return parse_month_and_number(month, second, date_system, current_year);
+    }
+    let (day, _) = parse_day(first)?;
+    let (month, _) = parse_month(second, locale)?;
     let year = current_year.ok_or_else(error)?;
     let serial = date_text_serial(day, month, year, date_system).map_err(|_| error())?;
     Ok((serial, "d-mmm".to_string()))
@@ -1371,7 +1402,8 @@ fn parse_month_and_day(
 //
 // NOTE 1: The separator has to be the same
 // NOTE 2: In some engines "2/3" is implemented ad "2/March of the present year". IronXL: "1/2" reads
-// as 2 January of the present year (see `parse_month_and_day`).
+// as 2 January of the present year, "1/2020" as 1 January 2020, and "2/30" as 1 February 1930
+// (see `parse_month_and_day`).
 // NOTE 3: I did not implement the "short date"
 //
 // IronXL: the date text can have white space before and after it. A month name in the first or the
@@ -1379,8 +1411,8 @@ fn parse_month_and_day(
 // read. Number parts keep the order of the locale. A text without a separator reads as a long date
 // (see `parse_long_date`). A text of two parts with a month name, with `/`, `-`, or white space
 // between them, reads as `parse_two_part_date` says, such as "Jan 2020" or "2-Jan". Two number
-// parts with `/` read as `parse_month_and_day` says, such as "1/2". `current_year` is the year of
-// the host clock, as `TODAY` reads it.
+// parts with `/` read as `parse_month_and_day` says, such as "1/2" or "1/2020". `current_year` is
+// the year of the host clock, as `TODAY` reads it.
 pub(crate) fn parse_date(
     value: &str,
     locale: &Locale,

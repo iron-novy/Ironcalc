@@ -129,7 +129,7 @@ fn a_month_and_day_number_text_reads_in_the_current_year() {
         ("=INT(\"1/2\")=DATE(YEAR(TODAY()),1,2)", "TRUE"),
         ("=INT(\"12/31\")=DATE(YEAR(TODAY()),12,31)", "TRUE"),
         ("=INT(\"13/1\")", "#VALUE!"),
-        ("=INT(\"1/32\")", "#VALUE!"),
+        ("=INT(\"1/32\")", "11689"),
         ("=INT(\"1-2\")", "#VALUE!"),
         ("=INT(\" 1/2\")", "#VALUE!"),
         ("=\" 1/2\"+0", "#VALUE!"),

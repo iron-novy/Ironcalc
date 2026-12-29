@@ -204,7 +204,7 @@ fn a_month_and_day_number_is_that_day_in_the_current_year() {
     assert_eq!(parse_in("12/31", Some(2022)), ok(44926.0, "d-mmm"));
     assert_eq!(parse_in("2/29", Some(2024)), ok(45351.0, "d-mmm"));
     for text in [
-        "2/29", "13/1", "0/1", "1/0", "1/32", "123/1", "1/123", "1-2", "1 2",
+        "13/1", "0/1", "0/5", "13/2", "123/1", "1/123", "1/12345", "1-2", "1 2",
     ] {
         assert!(parse_in(text, Some(2022)).is_err(), "{text}");
     }
@@ -219,13 +219,116 @@ fn a_month_and_day_number_is_that_day_in_the_current_year() {
         ),
         Ok((44563, "d-mmm".to_string()))
     );
-    // A date before the first date of the date system is not a date.
+    // A day before the first date of the date system is not a day, so the number is a 2-digit year,
+    // as for a month name: `1/2` in 1900 in a 1904 workbook is 1 January 2002, as `Jan 2` is.
+    let in_1904 = |text: &str| {
+        parse_formatted_number_with_date_system(
+            text,
+            &["$"],
+            get_default_locale(),
+            DateSystem::Date1904,
+            Some(1900),
+        )
+        .map(|(value, _)| value)
+    };
+    assert_eq!(in_1904("1/2"), Ok(35795.0));
+    assert_eq!(in_1904("1/2"), in_1904("Jan 2"));
+}
+
+// IronXL: a month number, `/` and a 4-digit year is the first day of that month, as Excel (en-US)
+// reads `1/2020`. The current year is not used.
+#[test]
+fn a_month_number_and_a_year_is_the_first_day_of_the_month() {
+    for year in [Some(2022), None] {
+        assert_eq!(parse_in("1/2020", year), ok(43831.0, "mmm-yy"));
+        assert_eq!(parse_in("01/2020", year), ok(43831.0, "mmm-yy"));
+        assert_eq!(parse_in("1/2020 ", year), ok(43831.0, "mmm-yy"));
+        assert_eq!(parse_in("12/9999", year), ok(2958435.0, "mmm-yy"));
+    }
+    assert_eq!(parse_in("1/1900", Some(2022)), ok(1.0, "mmm-yy"));
+    // 1904 date system.
+    assert_eq!(
+        parse_formatted_number_with_date_system(
+            "1/2020",
+            &["$"],
+            get_default_locale(),
+            DateSystem::Date1904,
+            Some(2022),
+        ),
+        ok(42369.0, "mmm-yy")
+    );
+    // A date outside the dates of the date system, or a month that is not 1 to 12, is not a date.
+    for text in ["1/1899", "13/2020", "0/2020", "1/0999"] {
+        assert!(parse_in(text, Some(2022)).is_err(), "{text}");
+    }
     assert!(parse_formatted_number_with_date_system(
-        "1/2",
+        "12/1903",
         &["$"],
         get_default_locale(),
         DateSystem::Date1904,
-        Some(1900),
+        Some(2022),
     )
     .is_err());
+}
+
+// IronXL: a month number, `/` and a number of 1 or 2 digits that is not a day of that month in the
+// current year is a 2-digit year, as Excel (en-US) reads `2/30` and `1/32`. The date is the first
+// day of that month.
+#[test]
+fn a_month_number_and_a_number_that_is_not_a_day_is_a_two_digit_year() {
+    assert_eq!(parse_in("2/30", Some(2022)), ok(10990.0, "mmm-yy"));
+    assert_eq!(parse_in("1/32", Some(2022)), ok(11689.0, "mmm-yy"));
+    assert_eq!(parse_in("3/45", Some(2022)), ok(16497.0, "mmm-yy"));
+    assert_eq!(parse_in("1/99", Some(2022)), ok(36161.0, "mmm-yy"));
+    assert_eq!(parse_in("1/0", Some(2022)), ok(36526.0, "mmm-yy"));
+    assert_eq!(parse_in("1/00", Some(2022)), ok(36526.0, "mmm-yy"));
+    // 29 February is a day in a leap year only.
+    assert_eq!(parse_in("2/29", Some(2022)), ok(47150.0, "mmm-yy"));
+    assert_eq!(parse_in("2/29", Some(2024)), ok(45351.0, "d-mmm"));
+    // The month-name form gives the same serial.
+    for (number, name) in [("2/30", "Feb 30"), ("1/32", "Jan-32"), ("1/0", "Jan-0")] {
+        assert_eq!(
+            value_in(number, Some(2022)),
+            value_in(name, Some(2022)),
+            "{number}"
+        );
+    }
+    // Without a current year, a number of 1 or 2 digits does not read.
+    assert!(parse_in("2/30", None).is_err());
+    // A month number that is not 1 to 12 is not a date.
+    assert!(parse_in("0/45", Some(2022)).is_err());
+    assert!(parse_in("13/45", Some(2022)).is_err());
+}
+
+// IronXL: a locale with the day first keeps its rule for two number parts: a day and a month, each
+// of 1 or 2 digits, in the current year.
+#[test]
+fn a_locale_with_the_day_first_reads_no_year_in_two_number_parts() {
+    let en_gb = get_locale("en-GB").unwrap();
+    for text in ["1/2020", "30/2", "1/123"] {
+        assert!(
+            parse_date(text, en_gb, DateSystem::Date1900, Some(2022)).is_err(),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        parse_date("31/12", en_gb, DateSystem::Date1900, Some(2022)),
+        Ok((44926, "d-mmm".to_string()))
+    );
+    assert!(parse_date("2/1", en_gb, DateSystem::Date1900, None).is_err());
+}
+
+// IronXL: a month number and a year can come before a time text.
+#[test]
+fn a_month_number_and_a_year_before_a_time() {
+    let en = get_default_locale();
+    assert_eq!(
+        parse_date_time("1/2020 12:00", en, DateSystem::Date1900, Some(2022))
+            .map(|(value, _)| value),
+        Ok(43831.5)
+    );
+    assert_eq!(
+        parse_date_time("2/30 6:00", en, DateSystem::Date1900, Some(2022)).map(|(value, _)| value),
+        Ok(10990.25)
+    );
 }
