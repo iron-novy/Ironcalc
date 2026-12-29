@@ -9,7 +9,7 @@ use crate::{
         types::CellReferenceIndex,
     },
     formatter::format::{
-        format_text, format_text_number, parse_formatted_number_with_date_system,
+        format_text, format_text_number, is_text_too_long, parse_formatted_number_with_date_system,
         text_function_code,
     },
     functions::{
@@ -383,7 +383,14 @@ impl<'a> Model<'a> {
                             // The text section of the code shows other text.
                             ArrayNode::String(s) => match self.cast_number(&s) {
                                 Some(f) if f.is_finite() => format_item(f),
-                                _ => ArrayNode::String(format_text(&s, &format_code).unwrap_or(s)),
+                                _ => {
+                                    let text = format_text(&s, &format_code).unwrap_or(s);
+                                    if is_text_too_long(&text) {
+                                        ArrayNode::Error(Error::VALUE)
+                                    } else {
+                                        ArrayNode::String(text)
+                                    }
+                                }
                             },
                             e @ ArrayNode::Error(_) => e,
                         };
@@ -399,16 +406,24 @@ impl<'a> Model<'a> {
                     // IronXL: a text that reads as a number is formatted as the number, such as
                     // TEXT("12:00:00.25","h:mm:ss.000"). The text section of the code shows other
                     // text, such as TEXT("abc","0;0;0;""t:""@"). Without a text section, the text
-                    // stays unchanged. An error as the code gives the error, as for a number.
+                    // stays unchanged. An error as the code gives the error, as for a number. A
+                    // text of more than 255 UTF-16 code units gives #VALUE!, as for a number.
                     CalcResult::String(s) => match self.cast_number(&s) {
                         Some(f) if f.is_finite() => f,
                         _ => {
-                            return match self.get_string(&args[1], cell) {
-                                Ok(code) => CalcResult::String(
-                                    format_text(&s, &text_function_code(&code)).unwrap_or(s),
-                                ),
-                                Err(e) => e,
+                            let code = match self.get_string(&args[1], cell) {
+                                Ok(code) => code,
+                                Err(e) => return e,
                             };
+                            let text = format_text(&s, &text_function_code(&code)).unwrap_or(s);
+                            if is_text_too_long(&text) {
+                                return CalcResult::Error {
+                                    error: Error::VALUE,
+                                    origin: cell,
+                                    message: "Text too long".to_string(),
+                                };
+                            }
+                            return CalcResult::String(text);
                         }
                     },
                     CalcResult::Boolean(b) => return CalcResult::Boolean(b),
