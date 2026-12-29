@@ -106,45 +106,25 @@ fn exponent_digits(text: &str) -> (Vec<u8>, i32) {
 // gives the exact value, then zeros.
 const EXACT_DIGITS: usize = 800;
 
-/// IronXL: the 15 significant digits of `size`, a positive finite value, rounded half away from
-/// zero, as Excel reads them, and the exponent of the first digit. Rust `{:.14e}` rounds an exact
-/// tie half to even, so the exact double 1234567890123445 gives 1.23456789012344e15; here it gives
-/// 1.23456789012345e15, and the value shows `1234567890123450`. Only a 16th digit of 5 after an even
-/// 15th digit can be such a tie, so only then the exact digits are read.
+/// IronXL: the 15 significant digits of `size`, a positive finite value, as Excel reads them, and
+/// the exponent of the first digit. A value above the half rounds up. An exact tie at the 16th
+/// significant digit rounds toward zero, as Excel 16 does: the exact double 1234567890123445 gives
+/// 1.23456789012344e15 and 1234567890123435 gives 1.23456789012343e15. Rust `{:.14e}` rounds an
+/// exact tie half to even, so it gives 1.23456789012344e15 for the second. Only a 16th digit of 5
+/// can be such a tie, so only then the exact digits are read.
 fn fifteen_digits(size: f64) -> (Vec<u8>, i32) {
-    let (mut digits, mut exponent) = exponent_digits(&format!("{size:.14e}"));
-    if digits.len() != 15 || digits[14] % 2 != 0 {
-        return (digits, exponent);
-    }
+    let rounded = exponent_digits(&format!("{size:.14e}"));
     let (sixteen, _) = exponent_digits(&format!("{size:.15e}"));
-    if sixteen.len() != 16 || sixteen[15] != 5 || sixteen[..15] != digits[..] {
-        return (digits, exponent);
+    if sixteen.len() != 16 || sixteen[15] != 5 {
+        return rounded;
     }
-    let (exact, exact_exponent) = exponent_digits(&format!("{size:.EXACT_DIGITS$e}"));
+    let (mut exact, exponent) = exponent_digits(&format!("{size:.EXACT_DIGITS$e}"));
     if exact.len() < 16 || exact[15] != 5 || exact[16..].iter().any(|digit| *digit != 0) {
-        return (digits, exponent);
+        return rounded;
     }
-    // An exact tie: round the 15 digits up.
-    digits.clear();
-    digits.extend_from_slice(&exact[..15]);
-    exponent = exact_exponent;
-    let mut at = digits.len();
-    loop {
-        if at == 0 {
-            digits.insert(0, 1);
-            digits.truncate(15);
-            exponent += 1;
-            break;
-        }
-        at -= 1;
-        if digits[at] == 9 {
-            digits[at] = 0;
-        } else {
-            digits[at] += 1;
-            break;
-        }
-    }
-    (digits, exponent)
+    // An exact tie: keep the 15 digits.
+    exact.truncate(15);
+    (exact, exponent)
 }
 
 /// IronXL: the whole digits and the digits after the point of the size of `value` times 10 to the
