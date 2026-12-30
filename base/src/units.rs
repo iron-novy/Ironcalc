@@ -82,6 +82,12 @@ fn get_units_from_format_string(num_fmt: &str) -> Option<Units> {
                 })
             }
         }
+        // IronXL: a fraction section, such as `# ?/?`, is a number with no decimals.
+        ParsePart::Fraction(_) => Some(Units::Number {
+            num_fmt: num_fmt.to_string(),
+            group_separator: false,
+            precision: 0,
+        }),
         ParsePart::Date(_) => Some(Units::Date(num_fmt.to_string())),
         ParsePart::Error(_) => None,
         ParsePart::General(_) => None,

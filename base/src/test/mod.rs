@@ -6,6 +6,7 @@ mod test_array_operator_text_cast;
 mod test_binary_search;
 mod test_case_fold;
 mod test_cast_date_leading_white_space;
+mod test_cast_non_finite_text;
 mod test_ceiling_floor;
 mod test_cell;
 mod test_cell_clear_contents;

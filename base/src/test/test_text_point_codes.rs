@@ -97,6 +97,28 @@ fn text_shows_a_number_with_a_text_section_as_general() {
         ("=TEXT(-0.5,\"@\")", "-0.5"),
         ("=TEXT(1234.5678,\"@\")", "1234.5678"),
         ("=TEXT(12.123456789123,\"@\")", "12.12345679"),
-        ("=TEXT(0.5,\"\"\"a\"\"@\")", "a0.5"),
+        ("=TEXT(0.5,\"\"\"a\"\"@\")", "0.5"),
+    ]);
+}
+
+// IronXL: a code with only text sections has no number section, so `TEXT` gives the General text
+// of a number without the literal text of the section, as Excel 16.0 gives. A text value keeps the
+// literal text.
+#[test]
+fn text_of_a_number_with_literal_text_in_a_text_section_is_general() {
+    assert_results(&[
+        ("=TEXT(0.5,\"\"\"a\"\"@\")", "0.5"),
+        ("=TEXT(0,\"\"\"a\"\"@\")", "0"),
+        ("=TEXT(-0.5,\"\"\"a\"\"@\")", "-0.5"),
+        ("=TEXT(1.5,\"\"\"a\"\"@\")", "1.5"),
+        ("=TEXT(12345,\"\"\"a\"\"@\")", "12345"),
+        ("=TEXT(12.123456789123,\"\"\"a\"\"@\")", "12.12345679"),
+        ("=TEXT(1.5,\"\"\"x\"\"@;@\")", "#VALUE!"),
+        ("=TEXT(-1.5,\"\"\"x\"\"@;@\")", "#VALUE!"),
+        ("=TEXT(\"abc\",\"\"\"t:\"\"@\")", "t:abc"),
+        ("=TEXT(5,\"\"\"x\"\"General\")", "x5"),
+        ("=TEXT(1.5,\"yyyy@\")", "#VALUE!"),
+        ("=TEXT(-1.5,\"\"\"d:\"\"m/d/yyyy @\")", "#VALUE!"),
+        ("=TEXT(0.25,\"h:mm @\")", "#VALUE!"),
     ]);
 }
