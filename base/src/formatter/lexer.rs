@@ -26,6 +26,8 @@ pub enum Token {
     Scientific,    // E+
     ScientificMinus, // E-
     General,       // General
+    // IronXL: a digit from 1 to 9 of a fixed denominator, as `8` of `?/8` or `16` of `# ?/16`.
+    Denominator(char),
     // Dates and time
     Day,                 // d
     DayPadded,           // dd
@@ -189,6 +191,20 @@ impl Lexer {
         }
         self.position = position;
         count
+    }
+
+    // IronXL: whether the digit just read is in a denominator: the characters before it are
+    // digits or digit placeholders after a `/`, and the `/` comes right after a digit placeholder.
+    // The parser decides whether that `/` is the slash of a fraction.
+    fn is_in_denominator(&self) -> bool {
+        let before = &self.chars[..self.position - 1];
+        let run = before
+            .iter()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || matches!(c, '?' | '#'))
+            .count();
+        let slash = before.len() - run;
+        slash >= 2 && before[slash - 1] == '/' && matches!(before[slash - 2], '0' | '?' | '#')
     }
 
     fn set_error(&mut self, error: &str) {
@@ -408,6 +424,7 @@ impl Lexer {
                 ',' => Token::Comma,
                 '.' => Token::Period,
                 '0' => Token::Zero,
+                '1'..='9' if self.is_in_denominator() => Token::Denominator(x),
                 '@' => Token::Raw,
                 '%' => Token::Percent,
                 '[' => {
