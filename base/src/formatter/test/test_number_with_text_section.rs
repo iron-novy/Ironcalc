@@ -109,6 +109,62 @@ fn a_code_with_only_text_sections_gives_value_error_in_text() {
     assert_texts(&[(-1.5, "@", "-1.5"), (0.0, "@", "0"), (1.5, "@", "1.5")]);
 }
 
+// IronXL: a code with only text sections has no number section. A number shows its General text
+// with its sign, and the literal text of the section is not shown, as Excel 16.0 shows 0.5 with
+// `"a"@` as `0.5` in the cell and in `TEXT`.
+#[test]
+fn a_number_with_literal_text_in_the_only_text_section_shows_the_general_text() {
+    assert_texts(&[
+        (0.5, "\"a\"@", "0.5"),
+        (0.0, "\"a\"@", "0"),
+        (-0.5, "\"a\"@", "-0.5"),
+        (1.5, "\"a\"@", "1.5"),
+        (12345.0, "\"a\"@", "12345"),
+        (1.5, "@\" b\"", "1.5"),
+        (1.5, "[Red]\"a\"@", "1.5"),
+    ]);
+    let cell = format_number(1.5, "[Red]\"a\"@", get_default_locale());
+    assert_eq!(cell.color, None);
+    let comma = get_locale("de").unwrap();
+    assert_eq!(format_number(0.5, "\"a\"@", comma).text, "0,5");
+    let text = format_text_number(-0.5, "\"a\"@", comma, DateSystem::Date1900);
+    assert_eq!(text.text, "-0,5");
+}
+
+// IronXL: the cell path gives the General text of a number for a code of two or more sections that
+// all hold `@` and literal text, as the IronXL display text does for a code that Excel refuses.
+#[test]
+fn the_cell_path_of_literal_text_in_only_text_sections_gives_the_general_text() {
+    let locale = get_default_locale();
+    assert_eq!(format_number(1.5, "\"x\"@;@", locale).text, "1.5");
+    assert_eq!(format_number(-1.5, "\"x\"@;@", locale).text, "-1.5");
+    assert_eq!(format_number(-1.5, "@;\"x\"@", locale).text, "-1.5");
+}
+
+// IronXL: Excel refuses a code with a section that holds a date code and `@`, so `TEXT` gives
+// `#VALUE!` for a number with it. The cell path shows the General text of the number, as the
+// IronXL display text does for a code that Excel refuses.
+#[test]
+fn a_date_code_and_a_text_section_in_one_section_give_value_error_in_text() {
+    let locale = get_default_locale();
+    for (value, code, general) in [
+        (1.5, "yyyy@", "1.5"),
+        (-1.5, "\"d:\"m/d/yyyy @", "-1.5"),
+        (0.0, "yyyy@", "0"),
+        (0.25, "h:mm @", "0.25"),
+        (-1.5, "yyyy@;@", "-1.5"),
+    ] {
+        let cell = format_number(value, code, locale);
+        assert_eq!(cell.text, general, "{value} with {code}");
+        assert_eq!(cell.error, None, "{value} with {code}");
+        let text = format_text_number(value, code, locale, DateSystem::Date1900);
+        assert_eq!(text.text, "#VALUE!", "TEXT of {value} with {code}");
+    }
+    let mixed = format_text_number(1.5, "0;yyyy@", locale, DateSystem::Date1900);
+    assert_eq!(mixed.text, "#VALUE!");
+    assert_eq!(mixed.error.as_deref(), Some("Date and text in one section"));
+}
+
 #[test]
 fn a_date_section_before_a_text_section_serves_every_number() {
     let locale = get_default_locale();

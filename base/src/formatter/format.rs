@@ -586,11 +586,16 @@ fn has_raw(part: &ParsePart) -> bool {
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
 }
 
+// IronXL: true when `part` holds a date code and `@`, such as `yyyy@`. Excel refuses such a code.
+fn is_date_with_raw(part: &ParsePart) -> bool {
+    matches!(part, ParsePart::Date(..)) && has_raw(part)
+}
+
 /// IronXL: the section of `parts` for `value`, the value that the section shows, and true when the
 /// section is the only section for a number, as Excel picks them. A number does not use a section
 /// with `@`, nor the fourth section, so the only number section of `0.00;@` serves every number and
-/// keeps the sign. A code with only `@` sections uses its first section for every number, and the
-/// value keeps its sign, so -1.5 with `@;@` shows `-1.5` on the cell path. With no
+/// keeps the sign. None for a code with no number section; the caller shows the General text of
+/// the number for it, so -1.5 with `@;@` shows `-1.5` on the cell path. With no
 /// condition, a positive number uses the first section, a negative number the second with its
 /// absolute value, and zero the third; with two sections, zero uses the first. A condition such as
 /// `[>=1000]` picks the first or the second section when it holds, else the next section. In a
@@ -601,10 +606,7 @@ fn has_raw(part: &ParsePart) -> bool {
 /// second holds for every value when no section follows. None when no section applies, as for 2
 /// with `[>3]0;[>10]0`.
 fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, bool)> {
-    let mut numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
-    if numbers.is_empty() {
-        numbers = parts.iter().take(1).collect();
-    }
+    let numbers: Vec<&ParsePart> = parts.iter().take(3).filter(|p| !has_raw(p)).collect();
     let holds = |part: &ParsePart| {
         part.condition()
             .map(|(compare, limit)| compare.holds(value, *limit))
@@ -629,12 +631,26 @@ fn number_section(parts: &[ParsePart], value: f64) -> Option<(&ParsePart, f64, b
         // One section with a condition shows the absolute value.
         [only] if holds(only).is_some() => Some((only, value.abs(), false)),
         // One section serves every number.
-        _ => Some((numbers[0], value, true)),
+        [only] => Some((only, value, true)),
+        // No number section: the caller shows the General text.
+        [] => None,
+    }
+}
+
+// IronXL: the General text `text` with the decimal separator of `locale`.
+fn general_with_decimal(text: String, locale: &Locale) -> String {
+    if locale.numbers.symbols.decimal != "." {
+        text.replace('.', &locale.numbers.symbols.decimal.to_string())
+    } else {
+        text
     }
 }
 
 /// IronXL: formats a number; `general` gives the text of a General section. With
-/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`.
+/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`,
+/// and so does a code with a section that holds a date code and `@`.
+/// Else a code with no number section gives the General text of the number, without the literal
+/// text of the section: 0.5 with `"a"@` gives `0.5`.
 fn format_number_with_general(
     value_original: f64,
     format: &str,
@@ -681,6 +697,25 @@ fn format_number_with_general(
             error: Some("Only text sections".to_owned()),
         };
     }
+    // IronXL: Excel refuses a code with a section that holds a date code and `@`, such as `yyyy@`,
+    // so `TEXT` gives `#VALUE!` for each number with it. The cell path shows the General text.
+    if refuse_only_text_sections && parts.iter().any(is_date_with_raw) {
+        return Formatted {
+            text: "#VALUE!".to_owned(),
+            color: None,
+            error: Some("Date and text in one section".to_owned()),
+        };
+    }
+    // IronXL: a number does not use a section with `@`, nor the fourth section. With no number
+    // section left, a number shows its General text with its sign, and the literal text of the
+    // section is not shown, as Excel 16.0 shows 0.5 with `"a"@` as `0.5` in the cell and in `TEXT`.
+    if parts.iter().take(3).all(has_raw) {
+        return Formatted {
+            text: general_with_decimal(general(value_original), locale),
+            color: None,
+            error: None,
+        };
+    }
     // IronXL: a condition picks the section, as `number_section` tells. When no section applies to
     // the value, the code cannot show it.
     let Some((part, shown, only)) = number_section(&parts, value_original) else {
@@ -703,11 +738,7 @@ fn format_number_with_general(
             error: None,
         },
         ParsePart::General(p) => {
-            let mut general_text = general(value);
-            if locale.numbers.symbols.decimal != "." {
-                general_text =
-                    general_text.replace('.', &locale.numbers.symbols.decimal.to_string());
-            }
+            let general_text = general_with_decimal(general(value), locale);
             // IronXL: the literal parts of the section go before and after the General text, as
             // Excel shows 5 with `"x"General` as `x5`. The General text keeps the sign of a value
             // of a code with one section.

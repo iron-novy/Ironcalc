@@ -70,7 +70,10 @@ impl<'a> Model<'a> {
 
     pub(crate) fn cast_number(&self, s: &str) -> Option<f64> {
         match s.trim().parse::<f64>() {
-            Ok(f) => Some(f),
+            // IronXL: Rust also reads `inf`, `NaN`, and `infinity`, with a sign and in any letter
+            // case. Excel refuses these texts, as `VALUE` does, so a value that is not finite
+            // goes to the shared parser, which refuses them.
+            Ok(f) if f.is_finite() => Some(f),
             _ => {
                 // IronXL: Excel refuses a date or time text with white space before it in this
                 // cast. White space only after the text is read.
