@@ -1088,10 +1088,10 @@ fn format_number_with_general(
                 value < 0.0
             };
             let mut needs_period = false;
-            // IronXL: a zero in a scientific section with two or more digit placeholders before
-            // the point shows `0` for each `#` there, as Excel shows 0 with `##0.0E+0` as
-            // `000.0E+0`.
-            let zero_engineering = p.is_scientific && digit_count > 1 && value == 0.0;
+            // IronXL: a zero in a scientific section shows `0` for each `#` and each `?` before
+            // the point, with the thousands separator, as Excel shows 0 with `##0.0E+0` as
+            // `000.0E+0`, with `#E+0` as `0E+0`, and with `#,##0.0E+0` as `0,000.0E+0`.
+            let zero_scientific = p.is_scientific && value == 0.0;
 
             for token in tokens {
                 match token {
@@ -1149,11 +1149,7 @@ fn format_number_with_general(
                             if ln <= digit_count {
                                 // The number of digits is less or equal than the number of digit tokens
                                 // i.e. the value is 123 and the format_code is ##### (ln = 3 and digit_count = 5)
-                                let kind = if zero_engineering && digit.kind == '#' {
-                                    '0'
-                                } else {
-                                    digit.kind
-                                };
+                                let kind = if zero_scientific { '0' } else { digit.kind };
                                 if !(number_index < 0 && kind == '#') {
                                     let c = if number_index < 0 {
                                         if kind == '0' {
@@ -1165,9 +1161,16 @@ fn format_number_with_general(
                                     } else {
                                         int_part[number_index as usize]
                                     };
+                                    // IronXL: a zero in a scientific section shows a digit
+                                    // for each placeholder, so the groups count the placeholders.
+                                    let digits_left = if zero_scientific {
+                                        digit_count - digit_index
+                                    } else {
+                                        ln - digit_index
+                                    };
                                     let sep = if use_group_separator(
                                         p.use_thousands,
-                                        ln - digit_index,
+                                        digits_left,
                                         &group_sizes,
                                     ) {
                                         &group_separator

@@ -72,6 +72,25 @@ fn zero_in_an_engineering_section_shows_each_whole_placeholder() {
 }
 
 #[test]
+fn zero_in_a_scientific_section_shows_zero_for_each_hash_and_question_mark() {
+    assert_texts(&[
+        (0.0, "#.0E+0", "0.0E+0"),
+        (0.0, "#E+0", "0E+0"),
+        (0.0, "??0.0E+0", "000.0E+0"),
+        (0.0, "#,##0.0E+0", "0,000.0E+0"),
+        (0.0, "##0E+0", "000E+0"),
+        (0.0, "###.##E+00", "000.E+00"),
+        (0.0, "##E+0", "00E+0"),
+        (-0.0, "##0.0E+0", "000.0E+0"),
+        (0.0, "\"x\"##0.0E+0", "x000.0E+0"),
+        (0.0, "0.00E+00", "0.00E+00"),
+        (1.0, "##0.0E+0", "1.0E+0"),
+        (1234.0, "##0.0E+0", "1.2E+3"),
+        (0.0000001, "##0.0E+0", "100.0E-9"),
+    ]);
+}
+
+#[test]
 fn percent_in_a_section_with_no_exponent_still_scales_the_value() {
     assert_texts(&[
         (0.5, "0.0%", "50.0%"),
