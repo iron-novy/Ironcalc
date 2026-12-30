@@ -7,7 +7,7 @@ use super::{
         date_of_serial, date_text_serial, weekday_of_serial, DateSystem, DATE_OUT_OF_RANGE_MESSAGE,
     },
     lexer::{Lexer, Token},
-    parser::{ParsePart, Parser, TextToken},
+    parser::{FractionPart, ParsePart, Parser, TextToken},
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -80,7 +80,8 @@ fn get_fract_part(value: f64, precision: i32, int_len: usize) -> Vec<char> {
 
 /// IronXL: `value` rounded to `decimals` digits after the point, half away from zero. The
 /// rounding reads the 15 significant digits of the value, as Excel does, so 1.005 rounds to 1.01.
-/// A value with 15 or more digits up to that place does not change.
+/// A value with 15 or more digits up to that place does not change. A section with no exponent
+/// takes its digits from `shifted_digits`; this value only serves `@` in a section with digits.
 fn rounded(value: f64, decimals: i32) -> f64 {
     let scale = 10.0_f64.powi(decimals);
     let scaled = to_precision(value * scale, 15);
@@ -92,9 +93,11 @@ fn rounded(value: f64, decimals: i32) -> f64 {
 
 /// IronXL: the whole digits and the digits after the point of the size of `value` times 10 to the
 /// `shift`, rounded to `decimals` digits after the point, half away from zero. The digits are the
-/// 15 significant digits of the value, as Excel reads them, and the shift only moves the point.
-/// So a percent or a comma scale adds no digit noise and never gives inf: 1.7976931348623157E308
-/// with `0%` shows `179769313486232`, then 296 zeros. A zero whole part gives no whole digit, and
+/// 15 significant digits of the value, as Excel reads them, then zeros, and the shift only moves
+/// the point. Every number section with no exponent reads its digits here, also with a shift of 0,
+/// so 12345678901234567 with `0` shows `12345678901234600`. A percent or a comma scale adds no
+/// digit noise and never gives inf: 1.7976931348623157E308 with `0%` shows `179769313486232`, then
+/// 296 zeros, and with `0` it shows `179769313486232`, then 294 zeros. A zero whole part gives no whole digit, and
 /// the digits after the point lose their trailing zeros, as `get_fract_part` gives them.
 fn shifted_digits(value: f64, shift: i32, decimals: i32) -> (Vec<char>, Vec<char>) {
     let size = value.abs();
@@ -261,6 +264,136 @@ fn literal_text(tokens: &[TextToken]) -> String {
             _ => " ".to_string(),
         })
         .collect()
+}
+
+// IronXL: the text of the literal parts of a fraction section. `_x` gives one space and `*x` gives
+// nothing, as Excel `TEXT` does. So `TEXT` gives the IronXL display text of a fraction section.
+fn fraction_literal_text(tokens: &[TextToken]) -> String {
+    tokens
+        .iter()
+        .map(|token| match token {
+            TextToken::Literal(c) => c.to_string(),
+            TextToken::Text(t) => t.clone(),
+            TextToken::Spacer(_) => String::new(),
+            _ => " ".to_string(),
+        })
+        .collect()
+}
+
+// IronXL: the most digits of a denominator without a fixed value, as `????/????`.
+const MAX_DENOMINATOR_DIGITS: usize = 4;
+
+/// IronXL: `digits` in the places of `places`, as Excel shows a numerator or a whole part: each place without a digit
+/// gives a space for `?`, `0` for `0`, and nothing for `#`, before the digits.
+fn in_places(digits: &str, places: &[char]) -> String {
+    let fill: String = places
+        .iter()
+        .take(places.len().saturating_sub(digits.len()))
+        .filter_map(|place| match place {
+            '?' => Some(' '),
+            '0' => Some('0'),
+            _ => None,
+        })
+        .collect();
+    fill + digits
+}
+
+/// IronXL: `digits` in the places of a denominator, as Excel shows it: each place without a digit gives `0` for `0`
+/// before the digits, a space for `?` after the digits, and nothing for `#`. So `# 0/00` of 1.5 gives `1 1/02`, and
+/// `# ??/??` of 1.3333333 gives `1  1/3 `.
+fn in_denominator_places(digits: &str, places: &[char]) -> String {
+    let missing = &places[..places.len().saturating_sub(digits.len())];
+    let zeros: String = missing.iter().filter(|place| **place == '0').collect();
+    let spaces: String = missing
+        .iter()
+        .filter(|place| **place == '?')
+        .map(|_| ' ')
+        .collect();
+    zeros + digits + &spaces
+}
+
+/// IronXL: the numerator and the denominator of the closest fraction to `part` with a denominator
+/// from 1 to `largest`. The smaller denominator wins a tie.
+fn closest_fraction(part: f64, largest: u32) -> (f64, f64) {
+    let mut best = (part.round(), 1.0);
+    let mut best_error = (part - best.0).abs();
+    for denominator in 2..=largest {
+        let denominator = f64::from(denominator);
+        let numerator = (part * denominator).round();
+        let error = (part - numerator / denominator).abs();
+        if error < best_error {
+            best = (numerator, denominator);
+            best_error = error;
+        }
+    }
+    best
+}
+
+/// IronXL: the text of `value` with the fraction section `p`, as Excel 16 shows it: `# ?/?` of 1.75 gives `1 3/4`. A
+/// fixed denominator such as `?/8` keeps its denominator. The other denominators are the closest fraction with at most
+/// as many digits as the code, up to 4. With a whole part, a whole number gives spaces in place of the fraction, and a
+/// fraction that rounds to 1 carries to the whole part. A zero whole part before a fraction gives its places only, so
+/// `#` gives no digit: `# ?/?` of 0.75 gives ` 3/4`. The text between the whole part and the fraction stays when it is
+/// spaces only, also in quotes: `"x"# "y"?/?` of 0.5 gives `x1/2`. Without a whole part, the numerator holds the
+/// whole value. A negative value shows `-` at the start: `# ?/?` of -0.75 gives `- 3/4`, and of -0.01 gives `-0    `.
+/// See docs/adr/078-spreadsheet-processor-display-text-with-number-formats.md in IronXL.
+fn fraction_text(p: &FractionPart, value: f64) -> String {
+    let fixed: Option<f64> = match p.denominator.first() {
+        Some('1'..='9') => p.denominator.iter().collect::<String>().parse().ok(),
+        _ => None,
+    };
+    let size = value.abs();
+    let (mut whole, part) = match p.whole {
+        Some(_) => (size.trunc(), size.fract()),
+        None => (0.0, size),
+    };
+    let (mut numerator, denominator) = match fixed {
+        Some(denominator) => ((part * denominator).round(), denominator),
+        None => closest_fraction(
+            part,
+            10_u32.pow(p.denominator.len().min(MAX_DENOMINATOR_DIGITS) as u32) - 1,
+        ),
+    };
+    if p.whole.is_some() && numerator == denominator {
+        whole += 1.0;
+        numerator = 0.0;
+    }
+    let blank = p.whole.is_some() && numerator == 0.0;
+    let mut text = String::new();
+    if value < 0.0 {
+        text.push('-');
+    }
+    text.push_str(&fraction_literal_text(&p.before));
+    if let Some(places) = &p.whole {
+        // A zero whole part before a fraction gives its places only. A whole number shows its digits, also 0.
+        if whole != 0.0 || blank {
+            text.push_str(&in_places(&format!("{whole}"), places));
+            text.push_str(&fraction_literal_text(&p.between));
+        } else {
+            let zero = in_places("", places);
+            let spaces_only = p.between.iter().all(|token| match token {
+                TextToken::Literal(c) => *c == ' ',
+                TextToken::Text(t) => t.chars().all(|c| c == ' '),
+                _ => false,
+            });
+            if !zero.is_empty() || spaces_only {
+                text.push_str(&zero);
+                text.push_str(&fraction_literal_text(&p.between));
+            }
+        }
+    }
+    if blank {
+        text.push_str(&" ".repeat(p.numerator.len() + 1 + p.denominator.len()));
+    } else {
+        text.push_str(&in_places(&format!("{numerator}"), &p.numerator));
+        text.push('/');
+        text.push_str(&in_denominator_places(
+            &format!("{denominator}"),
+            &p.denominator,
+        ));
+    }
+    text.push_str(&fraction_literal_text(&p.after));
+    text
 }
 
 /// IronXL: `text` without the zeros at the end of its decimals, and without a point at the end.
@@ -443,7 +576,7 @@ fn has_raw(part: &ParsePart) -> bool {
     let tokens = match part {
         ParsePart::Number(p) => &p.tokens,
         ParsePart::Date(p) => &p.tokens,
-        ParsePart::Error(..) | ParsePart::General(..) => return false,
+        ParsePart::Error(..) | ParsePart::General(..) | ParsePart::Fraction(..) => return false,
     };
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
 }
@@ -559,6 +692,11 @@ fn format_number_with_general(
             color: None,
             error: Some("Problem parsing format string".to_owned()),
         },
+        ParsePart::Fraction(p) => Formatted {
+            text: fraction_text(p, value),
+            color: p.color,
+            error: None,
+        },
         ParsePart::General(p) => {
             let mut general_text = general(value);
             if locale.numbers.symbols.decimal != "." {
@@ -641,6 +779,8 @@ fn format_number_with_general(
                     }
                     TextToken::Digit(_) => {}
                     TextToken::Period => {}
+                    // A digit of a fixed denominator is only in a fraction section.
+                    TextToken::Denominator(_) => {}
                     TextToken::Day => match date {
                         Some(date) => {
                             let day = date.day() as usize;
@@ -901,10 +1041,12 @@ fn format_number_with_general(
             }
             let value_abs = value.abs();
             let l_exp = exponent_part.len() as i32;
-            // IronXL: a scaled section with no exponent reads the digits of the value, not the
-            // scaled f64, so a value above 1.8E+308 after the scale shows its digits, not inf.
-            let digit_scale = has_digits && !p.is_scientific && shift != 0;
-            let (int_part, fract_part) = if digit_scale {
+            // IronXL: a section with a digit placeholder and no exponent reads the 15 significant
+            // digits of the value, not the scaled f64, also with no scale, as Excel does. So
+            // 12345678901234567 with `0` shows 12345678901234600, not the 17 digits of the f64,
+            // and a value above 1.8E+308 after the scale shows its digits, not inf.
+            let digit_path = has_digits && !p.is_scientific;
+            let (int_part, fract_part) = if digit_path {
                 shifted_digits(unscaled, shift, p.precision)
             } else {
                 let int_number = if p.precision == 0 {
@@ -933,7 +1075,7 @@ fn format_number_with_general(
             // IronXL: the value is rounded to its last digit here, so it shows `-` when it is below
             // zero, as Excel shows -1 for -1 with 0. A value that rounds to zero is -0 and shows no
             // sign. A scientific mantissa is not zero for a value that is not zero.
-            let is_negative = if digit_scale {
+            let is_negative = if digit_path {
                 unscaled < 0.0 && !(int_part.is_empty() && fract_part.is_empty())
             } else {
                 value < 0.0
@@ -1134,6 +1276,8 @@ fn format_number_with_general(
                     TextToken::ElapsedSecond => {}
                     TextToken::ElapsedSecondPadded => {}
                     TextToken::SecondDecimals(_) => {}
+                    // A digit of a fixed denominator is only in a fraction section.
+                    TextToken::Denominator(_) => {}
                 }
             }
             // IronXL: the only section of a code serves every number. A negative value shows `-`
