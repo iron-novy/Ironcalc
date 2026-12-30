@@ -91,6 +91,17 @@ fn zero_in_a_scientific_section_shows_zero_for_each_hash_and_question_mark() {
 }
 
 #[test]
+fn zero_padding_with_no_whole_digit_keeps_the_thousands_separator() {
+    assert_texts(&[
+        (0.0, "0,000.0", "0,000.0"),
+        (0.0, "#,##0", "0"),
+        (0.0, "#,#00", "00"),
+        (1234.0, "#,##0", "1,234"),
+        (123.0, "#,##0.0", "123.0"),
+    ]);
+}
+
+#[test]
 fn percent_in_a_section_with_no_exponent_still_scales_the_value() {
     assert_texts(&[
         (0.5, "0.0%", "50.0%"),

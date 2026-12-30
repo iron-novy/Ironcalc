@@ -1192,9 +1192,11 @@ fn format_number_with_general(
                                     } else {
                                         int_part[number_index as usize]
                                     };
-                                    // IronXL: a zero in a scientific section shows a digit
-                                    // for each placeholder, so the groups count the placeholders.
-                                    let digits_left = if zero_scientific {
+                                    // IronXL: a value with no whole digit shows `0` for each
+                                    // `0` placeholder, so the groups count the placeholders, as
+                                    // Excel shows 0 with `#,##0.0E+0` and `0,000.0` as
+                                    // `0,000.0E+0` and `0,000.0`.
+                                    let digits_left = if ln == 0 && c == '0' {
                                         digit_count - digit_index
                                     } else {
                                         ln - digit_index
