@@ -91,6 +91,42 @@ fn rounded(value: f64, decimals: i32) -> f64 {
     to_precision(scaled.round() / scale, 15)
 }
 
+/// IronXL: the significant digits of `text`, a `{:e}` text, and its exponent.
+fn exponent_digits(text: &str) -> (Vec<u8>, i32) {
+    let (mantissa, exponent) = text.split_once('e').unwrap_or((text, "0"));
+    let digits = mantissa
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|digit| digit - b'0')
+        .collect();
+    (digits, exponent.parse().unwrap_or_default())
+}
+
+// IronXL: more digits than the exact decimal text of any double has (at most 767), so `{:.800e}`
+// gives the exact value, then zeros.
+const EXACT_DIGITS: usize = 800;
+
+/// IronXL: the 15 significant digits of `size`, a positive finite value, as Excel reads them, and
+/// the exponent of the first digit. A value above the half rounds up. An exact tie at the 16th
+/// significant digit rounds toward zero, as Excel 16 does: the exact double 1234567890123445 gives
+/// 1.23456789012344e15 and 1234567890123435 gives 1.23456789012343e15. Rust `{:.14e}` rounds an
+/// exact tie half to even, so it gives 1.23456789012344e15 for the second. Only a 16th digit of 5
+/// can be such a tie, so only then the exact digits are read.
+fn fifteen_digits(size: f64) -> (Vec<u8>, i32) {
+    let rounded = exponent_digits(&format!("{size:.14e}"));
+    let (sixteen, _) = exponent_digits(&format!("{size:.15e}"));
+    if sixteen.len() != 16 || sixteen[15] != 5 {
+        return rounded;
+    }
+    let (mut exact, exponent) = exponent_digits(&format!("{size:.EXACT_DIGITS$e}"));
+    if exact.len() < 16 || exact[15] != 5 || exact[16..].iter().any(|digit| *digit != 0) {
+        return rounded;
+    }
+    // An exact tie: keep the 15 digits.
+    exact.truncate(15);
+    (exact, exponent)
+}
+
 /// IronXL: the whole digits and the digits after the point of the size of `value` times 10 to the
 /// `shift`, rounded to `decimals` digits after the point, half away from zero. The digits are the
 /// 15 significant digits of the value, as Excel reads them, then zeros, and the shift only moves
@@ -104,14 +140,7 @@ fn shifted_digits(value: f64, shift: i32, decimals: i32) -> (Vec<char>, Vec<char
     if size == 0.0 {
         return (vec![], vec![]);
     }
-    let form = format!("{size:.14e}");
-    let (mantissa, exponent) = form.split_once('e').unwrap_or((&form, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or_default();
-    let mut digits: Vec<u8> = mantissa
-        .bytes()
-        .filter(u8::is_ascii_digit)
-        .map(|digit| digit - b'0')
-        .collect();
+    let (mut digits, exponent) = fifteen_digits(size);
     // The count of the digits before the point.
     let mut point = exponent + shift + 1;
     let kept = point + decimals;
