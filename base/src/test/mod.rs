@@ -186,6 +186,7 @@ mod test_text_long_exponent;
 mod test_text_negative_sign;
 mod test_text_not_equal_condition;
 mod test_text_number_with_text_section;
+mod test_text_placeholder_place;
 mod test_text_point_codes;
 mod test_text_section;
 mod test_time_text;

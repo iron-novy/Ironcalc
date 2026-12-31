@@ -19,6 +19,7 @@ mod test_scientific;
 mod test_scientific_percent;
 mod test_section_condition;
 mod test_special_dollar;
+mod test_text_placeholder_place;
 mod test_text_section;
 mod test_time;
 mod test_two_part_date;

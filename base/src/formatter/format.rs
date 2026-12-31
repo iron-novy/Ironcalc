@@ -560,9 +560,9 @@ pub fn format_text(value: &str, format: &str) -> Option<String> {
     Some(text)
 }
 
-// IronXL: the number of sections of the code `format`: one more than the count of the `;` that
-// are not quoted or escaped.
-fn section_count(format: &str) -> usize {
+/// IronXL: the number of sections of the code `format`: one more than the count of the `;` that
+/// are not quoted or escaped. A final `;` counts, so `0;0;0;0;` has 5 sections.
+pub fn section_count(format: &str) -> usize {
     let mut lexer = Lexer::new(format);
     let mut count = 1;
     loop {
@@ -596,6 +596,27 @@ pub fn format_number_with_date_system(
     )
 }
 
+// IronXL: the most sections in a code: positive, negative, zero, and text.
+const MAX_SECTIONS: usize = 4;
+
+/// IronXL: whether Excel refuses the whole code `format` in `TEXT`, for each value: a number, a
+/// text, a logical value, and an empty value. Excel 16.0 refuses a code with more than 4 sections,
+/// as `0;0;0;@;`, and a code with `@` in a place that the parser refuses, as `0 @`, `yyyy@`, and
+/// `@;0` (`ParsePart::is_misplaced_text_placeholder`). The parser reads each section, so `0;@;0`
+/// is refused for 1.5 too. Other invalid sections stay lazy: a value refuses them only when it
+/// uses them.
+pub fn is_refused_text_function_code(format: &str) -> bool {
+    if section_count(format) > MAX_SECTIONS {
+        return true;
+    }
+    let mut parser = Parser::new(format);
+    parser.parse();
+    parser
+        .parts
+        .iter()
+        .any(ParsePart::is_misplaced_text_placeholder)
+}
+
 // IronXL: the most UTF-16 code units in a text that `TEXT` gives, as in Excel 16.0.
 const TEXT_MAX_LENGTH: usize = 255;
 
@@ -607,8 +628,8 @@ pub fn is_text_too_long(text: &str) -> bool {
 }
 
 /// IronXL: formats a number for `TEXT` like `format_number_with_date_system`. A General section
-/// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code of two or
-/// more sections that all hold `@` gives `#VALUE!`, as in Excel: `TEXT(-1.5,"@;@")`. A text of
+/// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code that
+/// `is_refused_text_function_code` refuses gives `#VALUE!`, as in Excel: `TEXT(1.5,"0 @")`. A text of
 /// more than 255 UTF-16 code units gives `#VALUE!`, as in Excel: `TEXT(1E+300,"0")`. The display
 /// text (`format_number`) keeps the whole text.
 pub fn format_text_number(
@@ -629,19 +650,16 @@ pub fn format_text_number(
     formatted
 }
 
-// IronXL: whether the section `part` holds `@`, the text of a text value.
+// IronXL: whether the section `part` holds `@`, the text of a text value. A section with `@` in a
+// place that Excel refuses holds `@` too, so the cell path does not use it for a number.
 fn has_raw(part: &ParsePart) -> bool {
     let tokens = match part {
         ParsePart::Number(p) => &p.tokens,
         ParsePart::Date(p) => &p.tokens,
-        ParsePart::Error(..) | ParsePart::General(..) | ParsePart::Fraction(..) => return false,
+        ParsePart::Error(..) => return part.is_misplaced_text_placeholder(),
+        ParsePart::General(..) | ParsePart::Fraction(..) => return false,
     };
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
-}
-
-// IronXL: true when `part` holds a date code and `@`, such as `yyyy@`. Excel refuses such a code.
-fn is_date_with_raw(part: &ParsePart) -> bool {
-    matches!(part, ParsePart::Date(..)) && has_raw(part)
 }
 
 /// IronXL: the section of `number_section` for a value.
@@ -731,9 +749,8 @@ fn general_with_decimal(text: String, locale: &Locale) -> String {
 }
 
 /// IronXL: formats a number; `general` gives the text of a General section. With
-/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`,
-/// and so does a code with a section that holds a date code and `@`.
-/// Else a code with no number section gives the General text of the number, without the literal
+/// `refuse_text_function_codes`, a code that `is_refused_text_function_code` refuses gives
+/// `#VALUE!`. Else a code with no number section gives the General text of the number, without the literal
 /// text of the section: 0.5 with `"a"@` gives `0.5`.
 fn format_number_with_general(
     value_original: f64,
@@ -741,7 +758,7 @@ fn format_number_with_general(
     locale: &Locale,
     date_system: DateSystem,
     general: fn(f64) -> String,
-    refuse_only_text_sections: bool,
+    refuse_text_function_codes: bool,
 ) -> Formatted {
     let mut parser = Parser::new(format);
     parser.parse();
@@ -772,22 +789,15 @@ fn format_number_with_general(
             error: Some("Too many parts".to_owned()),
         };
     }
-    // IronXL: Excel refuses a code of two or more sections that all hold `@`, such as `@;@`, so
-    // `TEXT` gives `#VALUE!` for each number with it. A code with one `@` section is accepted.
-    if refuse_only_text_sections && parts.len() > 1 && parts.iter().all(has_raw) {
+    // IronXL: Excel refuses a code with `@` in a wrong place, such as `0 @`, `yyyy@`, and `@;0`,
+    // or with more than 4 sections, so `TEXT` gives `#VALUE!` for each number with it. The cell
+    // path does not use a section with `@` for a number, and shows the General text when no
+    // other section is left.
+    if refuse_text_function_codes && is_refused_text_function_code(format) {
         return Formatted {
             text: "#VALUE!".to_owned(),
             color: None,
-            error: Some("Only text sections".to_owned()),
-        };
-    }
-    // IronXL: Excel refuses a code with a section that holds a date code and `@`, such as `yyyy@`,
-    // so `TEXT` gives `#VALUE!` for each number with it. The cell path shows the General text.
-    if refuse_only_text_sections && parts.iter().any(is_date_with_raw) {
-        return Formatted {
-            text: "#VALUE!".to_owned(),
-            color: None,
-            error: Some("Date and text in one section".to_owned()),
+            error: Some("Text placeholder in a wrong place".to_owned()),
         };
     }
     // IronXL: a condition picks the section, as `number_section` tells. A number does not use a
