@@ -23,6 +23,18 @@ pub(crate) fn bcast_idx(len: usize, i: usize) -> Option<usize> {
     }
 }
 
+/// IronXL: the result of an operator or a single-number function, as Excel 16.0 gives it. A
+/// result that is not finite (an overflow above the largest double, or a result that is not a
+/// number) is `#NUM!` at the place where it comes, for a single value and for each element of an
+/// array. So `ISERROR(9E+307*10)` gives TRUE and `IFERROR(9E+307*{10,1},0)` gives `{0,9E+308}`.
+pub(crate) fn finite_number(value: f64) -> Result<f64, Error> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(Error::NUM)
+    }
+}
+
 impl<'a> Model<'a> {
     /// IronXL: the number of one element of an array or a range for an arithmetic or unary
     /// operator. A text uses the scalar text-to-number cast [`Model::cast_number`], as in Excel,
@@ -46,6 +58,8 @@ impl<'a> Model<'a> {
         cell: CellReferenceIndex,
         op: &dyn Fn(f64, f64) -> Result<f64, Error>,
     ) -> CalcResult {
+        // IronXL: a result that is not finite is #NUM!, for a number and for each element.
+        let op = |f1: f64, f2: f64| op(f1, f2).and_then(finite_number);
         let l = match self.get_number_or_array(left, cell) {
             Ok(f) => f,
             Err(s) => {
@@ -73,6 +87,11 @@ impl<'a> Model<'a> {
                     error: Error::VALUE,
                     origin: cell,
                     message: "Invalid number".to_string(),
+                },
+                Err(Error::NUM) => CalcResult::Error {
+                    error: Error::NUM,
+                    origin: cell,
+                    message: "The result is not a finite number".to_string(),
                 },
                 Err(e) => CalcResult::Error {
                     error: e,
@@ -177,7 +196,8 @@ impl<'a> Model<'a> {
 
     /// IronXL: applies the unary `op` to a number, or to each element of an array or a range, as in
     /// Excel. The result keeps the shape of the operand. Each element follows the rule of
-    /// `handle_arithmetic`, and an element error stays that error.
+    /// `handle_arithmetic`, and an element error stays that error. A result that is not finite is
+    /// `#NUM!` ([`finite_number`]).
     pub(crate) fn handle_unary(
         &mut self,
         right: &Node,
@@ -185,15 +205,24 @@ impl<'a> Model<'a> {
         op: &dyn Fn(f64) -> f64,
     ) -> CalcResult {
         match self.get_number_or_array(right, cell) {
-            Ok(NumberOrArray::Number(f)) => CalcResult::Number(op(f)),
+            Ok(NumberOrArray::Number(f)) => match finite_number(op(f)) {
+                Ok(x) => CalcResult::Number(x),
+                Err(error) => CalcResult::Error {
+                    error,
+                    origin: cell,
+                    message: "The result is not a finite number".to_string(),
+                },
+            },
             Ok(NumberOrArray::Array(array)) => CalcResult::Array(
                 array
                     .iter()
                     .map(|row| {
                         row.iter()
-                            .map(|node| match self.array_node_number(node) {
-                                Ok(f) => ArrayNode::Number(op(f)),
-                                Err(error) => ArrayNode::Error(error),
+                            .map(|node| {
+                                match self.array_node_number(node).map(op).and_then(finite_number) {
+                                    Ok(x) => ArrayNode::Number(x),
+                                    Err(error) => ArrayNode::Error(error),
+                                }
                             })
                             .collect()
                     })
