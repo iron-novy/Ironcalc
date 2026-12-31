@@ -526,6 +526,22 @@ const EXCEL_TEXT_NUMBER_FLOOR: f64 = 1e-309;
 /// count of digits after the point. Excel 16.0 reads `0.0e309` as 0 and refuses `0e309`.
 const EXCEL_ZERO_EXPONENT_LIMIT: i64 = 308;
 
+/// IronXL: the count of significant digits that Excel keeps of a number. Excel 16.0 rounds
+/// `2.2250738585072014e-308` to 2.22507385850720E-308 before the check of the smallest normal
+/// double, so the text gives 0.
+const EXCEL_SIGNIFICANT_DIGITS: usize = 15;
+
+/// IronXL: `magnitude` rounded to [`EXCEL_SIGNIFICANT_DIGITS`] significant digits, with one decimal
+/// format and one decimal parse.
+fn rounded_to_excel_precision(magnitude: f64) -> f64 {
+    format!(
+        "{magnitude:.precision$e}",
+        precision = EXCEL_SIGNIFICANT_DIGITS - 1
+    )
+    .parse::<f64>()
+    .unwrap_or(magnitude)
+}
+
 /// IronXL: a number text in scientific notation, such as `-1,000.5e+3%`.
 struct ScientificText {
     /// The sign, the digits, and a `.` point, with no group separator.
@@ -609,8 +625,9 @@ fn scientific_text(
 ///    -308 to 308. So `0.0e309` gives 0, and `0e309` and `0e-309` are refused.
 /// 3. A magnitude of 1E+308 or more is refused, so `1e308` and `1e400` are refused.
 /// 4. A magnitude that is not 0 and less than 1E-309 is refused, so `1e-310` is refused.
-/// 5. A magnitude less than the smallest normal double gives 0, so `1e-309` and
-///    `2.2250738585072e-308` give 0.
+/// 5. A magnitude that, rounded to 15 significant digits, is less than the smallest normal double
+///    gives 0. So `1e-309`, `2.2250738585072e-308`, and `2.2250738585072014e-308` give 0, and
+///    `2.22507385850721e-308` stays.
 /// 6. Other values stay.
 pub(crate) fn number_text_in_excel_range(
     text: &str,
@@ -641,7 +658,7 @@ pub(crate) fn number_text_in_excel_range(
         || magnitude < EXCEL_TEXT_NUMBER_FLOOR
     {
         None
-    } else if magnitude < f64::MIN_POSITIVE {
+    } else if rounded_to_excel_precision(magnitude) < f64::MIN_POSITIVE {
         Some(0.0)
     } else {
         Some(value)

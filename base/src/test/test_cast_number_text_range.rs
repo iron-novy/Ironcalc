@@ -71,6 +71,27 @@ fn a_value_below_the_smallest_normal_double_gives_0() {
 }
 
 #[test]
+fn the_smallest_normal_check_rounds_to_15_significant_digits() {
+    // Excel 16.0 rows of the review of iron-software/Ironcalc#111.
+    assert_eq!(in_range_of("2.2250738585072014e-308"), Some(0.0));
+    assert_eq!(in_range_of("2.2250738585072015e-308"), Some(0.0));
+    assert_eq!(in_range_of("2.225073858507203e-308"), Some(0.0));
+    assert_eq!(in_range_of("-2.2250738585072014e-308"), Some(0.0));
+    assert_eq!(
+        in_range_of("2.2250738585073e-308"),
+        Some(2.2250738585073e-308)
+    );
+    assert_eq!(
+        in_range_of("2.22507385850721e-308"),
+        Some(2.22507385850721e-308)
+    );
+    assert_eq!(
+        in_range_of("-2.22507385850721e-308"),
+        Some(-2.22507385850721e-308)
+    );
+}
+
+#[test]
 fn a_percent_moves_the_exponent_before_the_range_check() {
     assert_eq!(in_range("1e309%", f64::INFINITY), Some(1e307));
     assert_eq!(in_range("1e308%", 1e306), Some(1e306));
@@ -222,6 +243,10 @@ fn each_reader_gives_0_below_the_smallest_normal_double() {
         "1e-308",
         "2.2e-308",
         "2.2250738585072e-308",
+        "2.2250738585072014e-308",
+        "2.2250738585072015e-308",
+        "2.225073858507203e-308",
+        "-2.2250738585072014e-308",
         "1e-307%",
         "0e308",
         "0e307",
@@ -246,6 +271,7 @@ fn each_reader_keeps_a_number_text_inside_the_range() {
         ("1e308%", "1E+306", "1E+306"),
         ("1000e305%", "1E+306", "1E+306"),
         ("2.22507385850721e-308", "2.22507E-308", "2.22507E-308"),
+        ("2.2250738585073e-308", "2.22507E-308", "2.22507E-308"),
         ("2.3e-308", "2.3E-308", "2.3E-308"),
         ("-2.3e-308", "-2.3E-308", "2.3E-308"),
         ("1e-307", "1E-307", "1E-307"),
