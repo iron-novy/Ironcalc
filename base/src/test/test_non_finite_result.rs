@@ -137,7 +137,7 @@ fn a_single_number_function_gives_num_for_a_result_that_is_not_finite() {
         // A row-by-column broadcast
         ("=ERROR.TYPE(INDEX(EXP({1000,0}*{1;0}),1,1))", "6"),
         ("=INDEX(EXP({1000,0}*{1;0}),2,1)", "1"),
-        // A text element and an empty element
+        // A text element
         ("=ERROR.TYPE(INDEX(EXP({\"1000\",\"0\"}),1,1))", "6"),
         ("=INDEX(EXP({\"1000\",\"0\"}),1,2)", "1"),
         ("=SQRT(-1)", "#NUM!"),

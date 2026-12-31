@@ -26,7 +26,7 @@ pub(crate) fn bcast_idx(len: usize, i: usize) -> Option<usize> {
 /// IronXL: the result of an operator or a single-number function, as Excel 16.0 gives it. A
 /// result that is not finite (an overflow above the largest double, or a result that is not a
 /// number) is `#NUM!` at the place where it comes, for a single value and for each element of an
-/// array. So `ISERROR(9E+307*10)` gives TRUE and `IFERROR(9E+307*{10,1},0)` gives `{0,9E+308}`.
+/// array. So `ISERROR(9E+307*10)` gives TRUE and `IFERROR(9E+307*{10,1},0)` gives `{0,9E+307}`.
 pub(crate) fn finite_number(value: f64) -> Result<f64, Error> {
     if value.is_finite() {
         Ok(value)
