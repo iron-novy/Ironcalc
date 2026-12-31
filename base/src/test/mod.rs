@@ -176,6 +176,7 @@ mod test_spill_functions;
 mod test_structured_references;
 mod test_subtotal_filtered_rows;
 mod test_subtotal_hidden_rows;
+mod test_text_condition_limit_and_sign;
 mod test_text_currency_tags;
 mod test_text_empty_code;
 mod test_text_general;
