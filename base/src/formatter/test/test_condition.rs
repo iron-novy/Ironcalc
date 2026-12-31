@@ -173,13 +173,11 @@ fn condition_without_a_number_has_the_limit_zero() {
     ];
     for (code, compare) in cases {
         let mut lexer = Lexer::new(code);
-        match lexer.next_token() {
-            Token::Condition(found, limit) => {
-                assert!(found == compare, "{code}");
-                assert_eq!(limit, 0.0, "{code}");
-            }
-            _ => panic!("{code} is not a condition"),
-        }
+        let token = lexer.next_token();
+        assert!(
+            matches!(token, Token::Condition(found, limit) if found == compare && limit == 0.0),
+            "{code}"
+        );
         assert!(matches!(lexer.next_token(), Token::EOF), "{code}");
     }
 }
