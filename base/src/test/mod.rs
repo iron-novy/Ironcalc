@@ -24,6 +24,7 @@ mod test_date_1904;
 mod test_date_and_time;
 mod test_date_before_march_1900;
 mod test_date_text_1900_bounds;
+mod test_date_time_parts_round_to_second;
 mod test_datedif_leap_month_end;
 mod test_days360_month_end;
 mod test_degrees_radians;
