@@ -58,6 +58,27 @@ fn the_lower_boundary_is_1e_309() {
 }
 
 #[test]
+fn the_lower_boundary_reads_the_digits_before_the_rounding() {
+    // Excel 16.0 rows of the second review of iron-software/Ironcalc#111. The two texts give one
+    // double, but Excel refuses the text below 1E-309.
+    assert_eq!(
+        "9.999999999999995e-310".parse::<f64>().unwrap(),
+        "1e-309".parse::<f64>().unwrap()
+    );
+    assert_eq!(in_range_of("9.999999999999995e-310"), None);
+    assert_eq!(in_range_of("-9.999999999999995e-310"), None);
+    assert_eq!(in_range_of("9.9999e-310"), None);
+    assert_eq!(in_range_of("1.000000000000001e-309"), Some(0.0));
+    // The place of the first digit that is not 0 counts, with groups, zeros, and a percent.
+    assert_eq!(in_range_of("0.0001e-305"), Some(0.0));
+    assert_eq!(in_range_of("0.00001e-305"), None);
+    assert_eq!(in_range_of("0001e-309"), Some(0.0));
+    assert_eq!(in_range("1,000e-312", 1e-309), Some(0.0));
+    assert_eq!(in_range("1,000e-313", 1e-310), None);
+    assert_eq!(in_range("9.999999999999995e-308%", 1e-309), None);
+}
+
+#[test]
 fn a_value_below_the_smallest_normal_double_gives_0() {
     assert_eq!(
         in_range_of("2.22507385850721e-308"),
@@ -221,6 +242,8 @@ fn each_reader_refuses_a_number_text_outside_the_range() {
         "1e-310",
         "9.9e-310",
         "0.99e-309",
+        "9.999999999999995e-310",
+        "-9.999999999999995e-310",
         "1e-309%",
         "0e400",
         "0e309",

@@ -522,6 +522,11 @@ const EXCEL_TEXT_NUMBER_LIMIT: f64 = 1e308;
 /// as 0 and refuses `1e-310`.
 const EXCEL_TEXT_NUMBER_FLOOR: f64 = 1e-309;
 
+/// IronXL: the decimal exponent of [`EXCEL_TEXT_NUMBER_FLOOR`]. A scientific text whose first
+/// digit that is not 0 has a lower decimal exponent is less than 1E-309. The check reads the
+/// digits of the text, because a double near 1E-309 has fewer than 15 significant digits.
+const EXCEL_TEXT_NUMBER_FLOOR_EXPONENT: i64 = -309;
+
 /// IronXL: the largest exponent that a zero with an exponent can have, after Excel subtracts the
 /// count of digits after the point. Excel 16.0 reads `0.0e309` as 0 and refuses `0e309`.
 const EXCEL_ZERO_EXPONENT_LIMIT: i64 = 308;
@@ -550,6 +555,9 @@ struct ScientificText {
     exponent: i64,
     /// The count of digits after the point of the mantissa.
     fraction_digits: i64,
+    /// The decimal exponent of the first digit that is not 0, with the exponent and the `%`.
+    /// `None` when each digit is 0.
+    first_digit_exponent: Option<i64>,
 }
 
 impl ScientificText {
@@ -608,10 +616,18 @@ fn scientific_text(
     if whole.len() + fraction.len() == 0 || !digits_only(&whole) || !digits_only(fraction) {
         return None;
     }
+    let first_digit_place = match whole.bytes().position(|byte| byte != b'0') {
+        Some(index) => Some((whole.len() - 1 - index) as i64),
+        None => fraction
+            .bytes()
+            .position(|byte| byte != b'0')
+            .map(|index| -(index as i64) - 1),
+    };
     Some(ScientificText {
         mantissa: format!("{sign}0{whole}.{fraction}0"),
         exponent,
         fraction_digits: fraction.len() as i64,
+        first_digit_exponent: first_digit_place.map(|place| place.saturating_add(exponent)),
     })
 }
 
@@ -624,7 +640,9 @@ fn scientific_text(
 /// 2. A zero with an exponent: the exponent minus the count of digits after the point must be from
 ///    -308 to 308. So `0.0e309` gives 0, and `0e309` and `0e-309` are refused.
 /// 3. A magnitude of 1E+308 or more is refused, so `1e308` and `1e400` are refused.
-/// 4. A magnitude that is not 0 and less than 1E-309 is refused, so `1e-310` is refused.
+/// 4. A magnitude that is not 0 and less than 1E-309 is refused, so `1e-310` is refused. For a
+///    scientific text the check reads the digits of the text before any rounding, so
+///    `9.999999999999995e-310` is refused, though its double is equal to the double of `1e-309`.
 /// 5. A magnitude that, rounded to 15 significant digits, is less than the smallest normal double
 ///    gives 0. So `1e-309`, `2.2250738585072e-308`, and `2.2250738585072014e-308` give 0, and
 ///    `2.22507385850721e-308` stays.
@@ -636,9 +654,8 @@ pub(crate) fn number_text_in_excel_range(
     group_separator: char,
 ) -> Option<f64> {
     let value = match scientific_text(text, decimal_separator, group_separator) {
-        Some(scientific) => {
-            let value = scientific.value();
-            if value == 0.0 {
+        Some(scientific) => match scientific.first_digit_exponent {
+            None => {
                 let exponent = scientific
                     .exponent
                     .saturating_sub(scientific.fraction_digits);
@@ -646,8 +663,13 @@ pub(crate) fn number_text_in_excel_range(
                     .contains(&exponent)
                     .then_some(0.0);
             }
-            value
-        }
+            Some(first_digit_exponent) => {
+                if first_digit_exponent < EXCEL_TEXT_NUMBER_FLOOR_EXPONENT {
+                    return None;
+                }
+                scientific.value()
+            }
+        },
         None => value,
     };
     let magnitude = value.abs();
