@@ -109,7 +109,7 @@ fn the_round_trip_text_reads_back_as_the_same_number() {
     assert_eq!(to_round_trip_str(2.0), "2");
     assert_eq!(to_round_trip_str(1E+20), "1e20");
     assert_eq!(to_round_trip_str(1234567890123440.0), "1234567890123440");
-    // Else the shortest text that reads back.
+    // Else the 17-digit text, which reads back.
     assert_eq!(to_round_trip_str(1234567890123445.0), "1234567890123445");
     assert_eq!(to_round_trip_str(0.1 + 0.2), "0.30000000000000004");
     for value in [
