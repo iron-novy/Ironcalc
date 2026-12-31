@@ -51,6 +51,46 @@ fn condition_invalid() {
     assert!(matches!(lexer.next_token(), Token::EOF));
 }
 
+// IronXL: Excel reads `<>` (not equal) in a condition.
+#[test]
+fn condition_not_equal() {
+    let mut lexer = Lexer::new("[<>5]");
+    let token = lexer.next_token();
+    assert!(matches!(token, Token::Condition(Compare::NotEqual, 5.0)));
+    assert!(matches!(lexer.next_token(), Token::EOF));
+    let mut lexer = Lexer::new("[<>-2.5]");
+    assert!(matches!(
+        lexer.next_token(),
+        Token::Condition(Compare::NotEqual, -2.5)
+    ));
+}
+
+#[test]
+fn condition_not_equal_holds_for_each_other_value() {
+    assert!(Compare::NotEqual.holds(6.0, 5.0));
+    assert!(Compare::NotEqual.holds(-3.0, 5.0));
+    assert!(!Compare::NotEqual.holds(5.0, 5.0));
+}
+
+#[test]
+fn condition_not_equal_invalid() {
+    for code in ["[<>abc]", "[><5]", "[<<5]", "[<>5"] {
+        let mut lexer = Lexer::new(code);
+        assert!(matches!(lexer.next_token(), Token::ILLEGAL), "{code}");
+    }
+    // `<=` and `<` keep their meaning.
+    let mut lexer = Lexer::new("[<=5]");
+    assert!(matches!(
+        lexer.next_token(),
+        Token::Condition(Compare::LessOrEqualThan, 5.0)
+    ));
+    let mut lexer = Lexer::new("[<5]");
+    assert!(matches!(
+        lexer.next_token(),
+        Token::Condition(Compare::LessThan, 5.0)
+    ));
+}
+
 #[test]
 fn elapsed_time() {
     let mut lexer = Lexer::new("[hh]:mm:ss");

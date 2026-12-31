@@ -95,11 +95,19 @@ fn test_failed_to_parse_color() {
 #[test]
 fn test_conditional() {
     let locale = get_default_locale();
-    assert_eq!(format_number(42.00, "[=]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[<]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[>]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[<=]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[>=]0.00", locale).text, "42.00");
+    // IronXL: a condition without a number compares with 0. When the condition of the only
+    // section does not hold, Excel 16.0 shows the General text of the value.
+    for (code, text) in [
+        ("[=]0.00", "42"),
+        ("[<]0.00", "42"),
+        ("[>]0.00", "42.00"),
+        ("[<=]0.00", "42"),
+        ("[>=]0.00", "42.00"),
+    ] {
+        let formatted = format_number(42.00, code, locale);
+        assert_eq!(formatted.text, text, "{code}");
+        assert_eq!(formatted.error, None, "{code}");
+    }
 }
 
 #[test]
@@ -132,10 +140,19 @@ fn test_failed_to_parse_string() {
 #[test]
 fn test_exponential_conditional() {
     let locale = get_default_locale();
-    assert_eq!(format_number(42.00, "[=0.0e0]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[=0.0e00]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[=0.0e+0]0.00", locale).text, "42.00");
-    assert_eq!(format_number(42.00, "[=0.0e-0]0.00", locale).text, "42.00");
+    // IronXL: each limit is 0, so the condition of the only section does not hold for 42, and
+    // Excel 16.0 shows the General text. A limit of 42 holds and shows the section.
+    for code in [
+        "[=0.0e0]0.00",
+        "[=0.0e00]0.00",
+        "[=0.0e+0]0.00",
+        "[=0.0e-0]0.00",
+    ] {
+        let formatted = format_number(42.00, code, locale);
+        assert_eq!(formatted.text, "42", "{code}");
+        assert_eq!(formatted.error, None, "{code}");
+    }
+    assert_eq!(format_number(42.00, "[=4.2e1]0.00", locale).text, "42.00");
 }
 
 #[test]
