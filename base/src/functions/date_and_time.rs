@@ -226,10 +226,12 @@ use crate::formatter::dates::serial_from_date;
 use crate::formatter::dates::weekday_of_serial;
 use crate::formatter::dates::DateSystem;
 use crate::formatter::dates::DATE_OUT_OF_RANGE_MESSAGE;
+use crate::formatter::format::parse_date_time_fraction;
 use crate::formatter::format::parse_long_date;
 use crate::formatter::format::parse_time;
 use crate::formatter::format::parse_two_part_date_text;
 use crate::formatter::format::parse_two_part_date_time_days;
+use crate::locale::Locale;
 use crate::{
     calc_result::CalcResult,
     expressions::parser::{ArrayNode, Node},
@@ -300,7 +302,12 @@ impl WeekendPattern {
     }
 }
 
-fn parse_time_string(text: &str) -> Option<f64> {
+fn parse_time_string(
+    text: &str,
+    locale: &Locale,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Option<f64> {
     let text = text.trim();
 
     // First, try custom parsing for edge cases like "24:00:00", "23:60:00", "23:59:60"
@@ -333,6 +340,13 @@ fn parse_time_string(text: &str) -> Option<f64> {
     // IronXL: the shared time parser, also used by VALUE and the cast. It reads 1 to 3 digits
     // after the seconds, such as 12:00:00.25.
     if let Ok((time_fraction, _format)) = parse_time(text) {
+        return Some(time_fraction);
+    }
+
+    // IronXL: a date and time text that the shared date and time reader of VALUE reads, such as
+    // 2/29/1900 10:00 or Jan 2, 2020 6:30 PM. Excel ignores the date part. The date part reads in
+    // the date system of the workbook, so 29 February 1900 is a date only in a 1900 workbook.
+    if let Ok(time_fraction) = parse_date_time_fraction(text, locale, date_system, current_year) {
         return Some(time_fraction);
     }
 
@@ -1318,7 +1332,7 @@ impl<'a> Model<'a> {
             Ok(s) => s,
             Err(e) => return e,
         };
-        match parse_time_string(&text) {
+        match parse_time_string(&text, self.locale, self.date_system, self.current_year()) {
             Some(value) => CalcResult::Number(value),
             None => CalcResult::Error {
                 error: Error::VALUE,

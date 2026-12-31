@@ -304,6 +304,96 @@ pub struct Parser<'a> {
     /// When true, the parser reads the formula of a defined name. A structured reference without a table name gives
     /// `#REF!` there, because the formula has no cell in a table.
     defined_name_formula: bool,
+    /// IronXL: the last formula that [`Parser::parse_moved`] parsed, when its tree can move to another cell. Each
+    /// setter clears it.
+    moved: Option<MovedParse>,
+}
+
+/// IronXL: a parsed formula, the cell that it was parsed for, and its text.
+#[derive(Clone)]
+struct MovedParse {
+    formula: String,
+    sheet: String,
+    row: i32,
+    column: i32,
+    node: Node,
+}
+
+/// IronXL: true when the tree of a formula parsed in A1 mode holds only values, cell and range references, operators
+/// and calls of built-in functions. The parse of such a formula in another cell of the sheet gives the same tree with
+/// each relative coordinate moved by the distance between the two cells.
+fn movable(node: &Node) -> bool {
+    match node {
+        Node::BooleanKind(_)
+        | Node::NumberKind(_)
+        | Node::StringKind(_)
+        | Node::ReferenceKind { .. }
+        | Node::RangeKind { .. }
+        | Node::ErrorKind(_)
+        | Node::EmptyArgKind => true,
+        Node::OpRangeKind { left, right }
+        | Node::OpConcatenateKind { left, right }
+        | Node::OpSumKind { left, right, .. }
+        | Node::OpProductKind { left, right, .. }
+        | Node::OpPowerKind { left, right }
+        | Node::CompareKind { left, right, .. } => movable(left) && movable(right),
+        Node::UnaryKind { right, .. } => movable(right),
+        Node::FunctionKind { args, .. } => args.iter().all(movable),
+        _ => false,
+    }
+}
+
+/// IronXL: moves each relative coordinate of a tree that [`movable`] accepts by `rows` and `columns`.
+fn move_relative(node: &mut Node, rows: i32, columns: i32) {
+    let by = |value: &mut i32, absolute: bool, distance: i32| {
+        if !absolute {
+            *value += distance;
+        }
+    };
+    match node {
+        Node::ReferenceKind {
+            absolute_row,
+            absolute_column,
+            row,
+            column,
+            ..
+        } => {
+            by(row, *absolute_row, rows);
+            by(column, *absolute_column, columns);
+        }
+        Node::RangeKind {
+            absolute_row1,
+            absolute_column1,
+            row1,
+            column1,
+            absolute_row2,
+            absolute_column2,
+            row2,
+            column2,
+            ..
+        } => {
+            by(row1, *absolute_row1, rows);
+            by(column1, *absolute_column1, columns);
+            by(row2, *absolute_row2, rows);
+            by(column2, *absolute_column2, columns);
+        }
+        Node::OpRangeKind { left, right }
+        | Node::OpConcatenateKind { left, right }
+        | Node::OpSumKind { left, right, .. }
+        | Node::OpProductKind { left, right, .. }
+        | Node::OpPowerKind { left, right }
+        | Node::CompareKind { left, right, .. } => {
+            move_relative(left, rows, columns);
+            move_relative(right, rows, columns);
+        }
+        Node::UnaryKind { right, .. } => move_relative(right, rows, columns),
+        Node::FunctionKind { args, .. } => {
+            for arg in args {
+                move_relative(arg, rows, columns);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn new_parser_english<'a>(
@@ -342,18 +432,22 @@ impl<'a> Parser<'a> {
             trailing_name: None,
             workbook_names_only: false,
             defined_name_formula: false,
+            moved: None,
         }
     }
     pub fn set_lexer_mode(&mut self, mode: lexer::LexerMode) {
+        self.moved = None;
         self.lexer.set_lexer_mode(mode)
     }
 
     pub fn set_locale(&mut self, locale: &'a Locale) {
+        self.moved = None;
         self.locale = locale;
         self.lexer.set_locale(locale);
     }
 
     pub fn set_language(&mut self, language: &'a Language) {
+        self.moved = None;
         self.language = language;
         self.lexer.set_language(language);
     }
@@ -363,6 +457,7 @@ impl<'a> Parser<'a> {
         worksheets: Vec<String>,
         defined_names: Vec<DefinedNameS>,
     ) {
+        self.moved = None;
         self.worksheets = worksheets;
         self.defined_names = defined_names;
     }
@@ -370,17 +465,50 @@ impl<'a> Parser<'a> {
     /// When `value` is true, a name resolves to a workbook-scoped defined name only, and not to a
     /// defined name of the context sheet.
     pub fn set_workbook_names_only(&mut self, value: bool) {
+        self.moved = None;
         self.workbook_names_only = value;
     }
 
     /// Sets the tables that structured references name, by their display names.
     pub fn set_tables(&mut self, tables: HashMap<String, Table>) {
+        self.moved = None;
         self.tables = tables;
     }
 
     /// Sets that the parser reads the formula of a defined name. See [`Parser::parse`].
     pub fn set_defined_name_formula(&mut self, value: bool) {
+        self.moved = None;
         self.defined_name_formula = value;
+    }
+
+    /// IronXL: parses `formula` for the cell `context`, as [`Parser::parse`] does. When the last formula that this
+    /// method parsed has the same text and sheet, and its tree holds only values, references, operators and built-in
+    /// functions, the tree moves to `context` and the text is not parsed again. So a write of one formula text to many
+    /// cells parses the text once.
+    pub fn parse_moved(&mut self, formula: &str, context: &CellReferenceRC) -> Node {
+        if let Some(last) = &self.moved {
+            if last.formula == formula && last.sheet == context.sheet {
+                let mut node = last.node.clone();
+                move_relative(
+                    &mut node,
+                    last.row - context.row,
+                    last.column - context.column,
+                );
+                return node;
+            }
+        }
+        let node = self.parse(formula, context);
+        self.moved =
+            (self.lexer.is_a1_mode() && !formula.contains('[') && movable(&node)).then(|| {
+                MovedParse {
+                    formula: formula.to_string(),
+                    sheet: context.sheet.clone(),
+                    row: context.row,
+                    column: context.column,
+                    node: node.clone(),
+                }
+            });
+        node
     }
 
     pub fn parse(&mut self, formula: &str, context: &CellReferenceRC) -> Node {
