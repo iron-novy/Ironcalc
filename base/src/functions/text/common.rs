@@ -1285,7 +1285,7 @@ impl<'a> Model<'a> {
             self.current_year(),
         )
         .ok()
-        .map(|(value, _)| value)
+        .and_then(|(value, _)| self.number_text_in_locale_range(text, value))
     }
 
     /// IronXL: VALUE of each element of an array or a range, in its shape. Each element uses the

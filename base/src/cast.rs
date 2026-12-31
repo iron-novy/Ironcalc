@@ -68,7 +68,26 @@ impl<'a> Model<'a> {
         crate::tz::excel_serial_for_now(&self.tz).and_then(year_of_serial)
     }
 
+    /// IronXL: the text-to-number cast of an operator, a number argument, and each text element
+    /// of an array or a range. The value is inside the Excel number range, see
+    /// [`number_text_in_excel_range`].
     pub(crate) fn cast_number(&self, s: &str) -> Option<f64> {
+        let value = self.cast_number_without_range(s)?;
+        self.number_text_in_locale_range(s, value)
+    }
+
+    /// IronXL: [`number_text_in_excel_range`] with the decimal and group separators of the locale.
+    pub(crate) fn number_text_in_locale_range(&self, text: &str, value: f64) -> Option<f64> {
+        let symbols = &self.locale.numbers.symbols;
+        number_text_in_excel_range(
+            text,
+            value,
+            symbols.decimal.chars().next().unwrap_or('.'),
+            symbols.group.chars().next().unwrap_or(','),
+        )
+    }
+
+    fn cast_number_without_range(&self, s: &str) -> Option<f64> {
         match s.trim().parse::<f64>() {
             // IronXL: Rust also reads `inf`, `NaN`, and `infinity`, with a sign and in any letter
             // case. Excel refuses these texts, as `VALUE` does, so a value that is not finite
@@ -492,5 +511,139 @@ impl<'a> Model<'a> {
                 }
             }
         }
+    }
+}
+
+/// IronXL: the largest magnitude that Excel reads from a number text is less than this value.
+/// Excel 16.0 refuses `1e308` and reads `9.99999999999999e307`.
+const EXCEL_TEXT_NUMBER_LIMIT: f64 = 1e308;
+
+/// IronXL: the smallest magnitude that Excel reads from a number text. Excel 16.0 reads `1e-309`
+/// as 0 and refuses `1e-310`.
+const EXCEL_TEXT_NUMBER_FLOOR: f64 = 1e-309;
+
+/// IronXL: the largest exponent that a zero with an exponent can have, after Excel subtracts the
+/// count of digits after the point. Excel 16.0 reads `0.0e309` as 0 and refuses `0e309`.
+const EXCEL_ZERO_EXPONENT_LIMIT: i64 = 308;
+
+/// IronXL: a number text in scientific notation, such as `-1,000.5e+3%`.
+struct ScientificText {
+    /// The sign, the digits, and a `.` point, with no group separator.
+    mantissa: String,
+    /// The decimal exponent. A trailing `%` subtracts 2.
+    exponent: i64,
+    /// The count of digits after the point of the mantissa.
+    fraction_digits: i64,
+}
+
+impl ScientificText {
+    /// The value of the text, with one decimal parse. A percent moves the decimal exponent, so the
+    /// value does not overflow before the division by 100.
+    fn value(&self) -> f64 {
+        format!("{}e{}", self.mantissa, self.exponent)
+            .parse::<f64>()
+            .unwrap_or(f64::NAN)
+    }
+}
+
+/// IronXL: the digits of `text` as an exponent, from a large positive value to a large negative
+/// value. `None` when `text` is not an optional sign and one digit or more.
+fn exponent_of(text: &str) -> Option<i64> {
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(digits) => (-1, digits),
+        None => (1, text.strip_prefix('+').unwrap_or(text)),
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let magnitude = digits.bytes().fold(0_i64, |total, byte| {
+        total
+            .saturating_mul(10)
+            .saturating_add(i64::from(byte - b'0'))
+    });
+    Some(sign * magnitude)
+}
+
+/// IronXL: reads `text` as a number in scientific notation: an optional sign, digits with group
+/// separators, an optional point and digits, `e` or `E`, an exponent, and an optional `%`. White
+/// space can come before and after the text and before the `%`. `None` for any other text.
+fn scientific_text(
+    text: &str,
+    decimal_separator: char,
+    group_separator: char,
+) -> Option<ScientificText> {
+    let text = text.trim();
+    let (text, percent_shift) = match text.strip_suffix('%') {
+        Some(number) => (number.trim_end(), 2),
+        None => (text, 0),
+    };
+    let (mantissa_text, exponent_text) = text.split_once(['e', 'E'])?;
+    let exponent = exponent_of(exponent_text)?.saturating_sub(percent_shift);
+    let (sign, unsigned) = match mantissa_text.strip_prefix('-') {
+        Some(unsigned) => ("-", unsigned),
+        None => ("", mantissa_text.strip_prefix('+').unwrap_or(mantissa_text)),
+    };
+    let (whole, fraction) = match unsigned.split_once(decimal_separator) {
+        Some((whole, fraction)) => (whole, fraction),
+        None => (unsigned, ""),
+    };
+    let whole: String = whole.chars().filter(|c| *c != group_separator).collect();
+    let digits_only = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    if whole.len() + fraction.len() == 0 || !digits_only(&whole) || !digits_only(fraction) {
+        return None;
+    }
+    Some(ScientificText {
+        mantissa: format!("{sign}0{whole}.{fraction}0"),
+        exponent,
+        fraction_digits: fraction.len() as i64,
+    })
+}
+
+/// IronXL: the value of a number text inside the Excel number range, as Excel 16.0 reads it.
+/// `value` is the value that the parse of `text` gives. `None` means that Excel refuses the text
+/// with `#VALUE!`.
+///
+/// 1. A trailing `%` applies first. For a scientific text it moves the decimal exponent, so
+///    `1e309%` gives 1E+307.
+/// 2. A zero with an exponent: the exponent minus the count of digits after the point must be from
+///    -308 to 308. So `0.0e309` gives 0, and `0e309` and `0e-309` are refused.
+/// 3. A magnitude of 1E+308 or more is refused, so `1e308` and `1e400` are refused.
+/// 4. A magnitude that is not 0 and less than 1E-309 is refused, so `1e-310` is refused.
+/// 5. A magnitude less than the smallest normal double gives 0, so `1e-309` and
+///    `2.2250738585072e-308` give 0.
+/// 6. Other values stay.
+pub(crate) fn number_text_in_excel_range(
+    text: &str,
+    value: f64,
+    decimal_separator: char,
+    group_separator: char,
+) -> Option<f64> {
+    let value = match scientific_text(text, decimal_separator, group_separator) {
+        Some(scientific) => {
+            let value = scientific.value();
+            if value == 0.0 {
+                let exponent = scientific
+                    .exponent
+                    .saturating_sub(scientific.fraction_digits);
+                return (-EXCEL_ZERO_EXPONENT_LIMIT..=EXCEL_ZERO_EXPONENT_LIMIT)
+                    .contains(&exponent)
+                    .then_some(0.0);
+            }
+            value
+        }
+        None => value,
+    };
+    let magnitude = value.abs();
+    if value == 0.0 {
+        Some(value)
+    } else if !magnitude.is_finite()
+        || magnitude >= EXCEL_TEXT_NUMBER_LIMIT
+        || magnitude < EXCEL_TEXT_NUMBER_FLOOR
+    {
+        None
+    } else if magnitude < f64::MIN_POSITIVE {
+        Some(0.0)
+    } else {
+        Some(value)
     }
 }
