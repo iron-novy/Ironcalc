@@ -9,8 +9,8 @@ use crate::{
         types::CellReferenceIndex,
     },
     formatter::format::{
-        format_text, format_text_number, is_text_too_long, parse_formatted_number_with_date_system,
-        parse_number_in_parentheses, text_function_code,
+        format_text, format_text_number, is_refused_text_function_code, is_text_too_long,
+        parse_formatted_number_with_date_system, parse_number_in_parentheses, text_function_code,
     },
     functions::{
         text::util::{substitute, text_after, text_before, Case},
@@ -363,6 +363,9 @@ impl<'a> Model<'a> {
                 };
                 let locale = self.locale;
                 let date_system = self.date_system;
+                // IronXL: Excel refuses a code with `@` in a wrong place, or with more than 4
+                // sections, for each value of the array. An error value keeps its error.
+                let refused = is_refused_text_function_code(&format_code);
                 let format_item = |f: f64| {
                     let d = format_text_number(f, &format_code, locale, date_system);
                     if d.error.is_some() {
@@ -376,6 +379,8 @@ impl<'a> Model<'a> {
                     let mut data_row = Vec::with_capacity(row.len());
                     for node in row {
                         let out = match node {
+                            e @ ArrayNode::Error(_) => e,
+                            _ if refused => ArrayNode::Error(Error::VALUE),
                             ArrayNode::Number(f) => format_item(f),
                             ArrayNode::Empty => format_item(0.0),
                             ArrayNode::Boolean(b) => ArrayNode::Boolean(b),
@@ -392,7 +397,6 @@ impl<'a> Model<'a> {
                                     }
                                 }
                             },
-                            e @ ArrayNode::Error(_) => e,
                         };
                         data_row.push(out);
                     }
@@ -407,7 +411,8 @@ impl<'a> Model<'a> {
                     // TEXT("12:00:00.25","h:mm:ss.000"). The text section of the code shows other
                     // text, such as TEXT("abc","0;0;0;""t:""@"). Without a text section, the text
                     // stays unchanged. An error as the code gives the error, as for a number. A
-                    // text of more than 255 UTF-16 code units gives #VALUE!, as for a number.
+                    // text of more than 255 UTF-16 code units gives #VALUE!, as for a number. A
+                    // code that Excel refuses, such as "0 @", gives #VALUE!, as for a number.
                     CalcResult::String(s) => match self.cast_number(&s) {
                         Some(f) if f.is_finite() => f,
                         _ => {
@@ -415,7 +420,15 @@ impl<'a> Model<'a> {
                                 Ok(code) => code,
                                 Err(e) => return e,
                             };
-                            let text = format_text(&s, &text_function_code(&code)).unwrap_or(s);
+                            let code = text_function_code(&code);
+                            if is_refused_text_function_code(&code) {
+                                return CalcResult::Error {
+                                    error: Error::VALUE,
+                                    origin: cell,
+                                    message: "Invalid format code".to_string(),
+                                };
+                            }
+                            let text = format_text(&s, &code).unwrap_or(s);
                             if is_text_too_long(&text) {
                                 return CalcResult::Error {
                                     error: Error::VALUE,
@@ -426,7 +439,22 @@ impl<'a> Model<'a> {
                             return CalcResult::String(text);
                         }
                     },
-                    CalcResult::Boolean(b) => return CalcResult::Boolean(b),
+                    // IronXL: a logical value stays as it is, as Excel gives TRUE for
+                    // TEXT(TRUE,"0"). A code that Excel refuses, such as "0 @", gives #VALUE!.
+                    CalcResult::Boolean(b) => {
+                        return match self.get_string(&args[1], cell) {
+                            Ok(code)
+                                if is_refused_text_function_code(&text_function_code(&code)) =>
+                            {
+                                CalcResult::Error {
+                                    error: Error::VALUE,
+                                    origin: cell,
+                                    message: "Invalid format code".to_string(),
+                                }
+                            }
+                            _ => CalcResult::Boolean(b),
+                        };
+                    }
                     error @ CalcResult::Error { .. } => return error,
                     CalcResult::Range { .. } => {
                         return CalcResult::Error {
@@ -1289,6 +1317,7 @@ impl<'a> Model<'a> {
         // it: `=VALUE("(5)")` gives -5.
         .or_else(|_| parse_number_in_parentheses(text, &currencies, self.locale))
         .ok()
+        .and_then(|value| self.number_text_in_locale_range(text, value))
     }
 
     /// IronXL: VALUE of each element of an array or a range, in its shape. Each element uses the
