@@ -211,10 +211,52 @@ fn index_with_an_array_of_positions_keeps_an_empty_cell() {
         ("=INDEX(G1:G4,1,-1)".to_string(), "#VALUE!"),
         ("=INDEX(G1:G4,1/0)".to_string(), "#DIV/0!"),
         ("=INDEX(G1:G4,1,1/0)".to_string(), "#DIV/0!"),
-        ("=INDEX(1/0,{1;2})".to_string(), "#DIV/0!"),
-        ("=INDEX(\"x\",{1;2})".to_string(), "#VALUE!"),
+        ("=INDEX(INDEX(1/0,{1;2}),2,1)".to_string(), "#DIV/0!"),
+        ("=INDEX(INDEX(\"x\",{1;2}),2,1)".to_string(), "#VALUE!"),
         ("=ISFORMULA(INDEX(G1:G4,{1}))".to_string(), "FALSE"),
     ]);
+}
+
+/// A defined name of a range of positions is a scalar for the static analysis, so the lift of a scalar argument
+/// does not see it: INDEX reads the array of positions itself.
+#[test]
+fn index_with_a_defined_name_of_positions_keeps_an_empty_cell() {
+    let mut model = model();
+    for (cell, value) in [
+        ("K1", "1"),
+        ("K2", "2"),
+        ("K3", "3"),
+        ("K4", "4"),
+        ("L1", "-1"),
+        ("L2", "9"),
+    ] {
+        model._set(cell, value);
+    }
+    model
+        .new_defined_name("positions", None, "Sheet1!$K$1:$K$4")
+        .unwrap();
+    model
+        .new_defined_name("bad", None, "Sheet1!$L$1:$L$2")
+        .unwrap();
+    let cases = [
+        (describe("INDEX(INDEX(G1:G4,positions),1,1)"), "a"),
+        (describe("INDEX(INDEX(G1:G4,positions),2,1)"), "empty"),
+        (describe("INDEX(INDEX(G1:G4,positions),3,1)"), "n:1"),
+        (describe("INDEX(INDEX(G1:G4,positions),4,1)"), "TRUE"),
+        ("=INDEX(INDEX(G1:G4,bad),1,1)".to_string(), "#VALUE!"),
+        ("=INDEX(INDEX(G1:G4,bad),2,1)".to_string(), "#REF!"),
+    ];
+    for (index, (formula, _)) in cases.iter().enumerate() {
+        model._set(&format!("Z{}", index + 1), formula);
+    }
+    model.evaluate();
+    for (index, (formula, expected)) in cases.iter().enumerate() {
+        assert_eq!(
+            model._get_text(&format!("Z{}", index + 1)),
+            *expected,
+            "{formula}"
+        );
+    }
 }
 
 #[test]
