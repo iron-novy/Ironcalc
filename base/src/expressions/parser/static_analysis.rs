@@ -395,7 +395,9 @@ pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
         }
         Node::NamedVariableKind { .. } => StaticResult::Scalar,
         Node::TableNameKind(_) => StaticResult::Unknown,
-        Node::FunctionKind { kind, args } => static_analysis_on_function(kind, args),
+        Node::FunctionKind { kind, args } => {
+            lifted_static_result(kind, args, static_analysis_on_function(kind, args))
+        }
         Node::ImplicitIntersection { .. } => StaticResult::Scalar,
         Node::SpillRangeOperator { .. } => StaticResult::Unknown,
         Node::LambdaDefKind { .. } => StaticResult::Unknown,
@@ -912,6 +914,16 @@ fn args_signature_xnpv(arg_count: usize) -> Vec<Signature> {
 
 // NETWORKDAYS(start_date, end_date, [holidays])
 // Parameters: start_date (scalar), end_date (scalar), holidays (optional vector)
+/// IronXL: `CELL(info_type, [reference])` reads its reference as a reference, not as one value.
+fn args_signature_cell(arg_count: usize) -> Vec<Signature> {
+    if arg_count == 1 {
+        vec![Signature::Scalar]
+    } else if arg_count == 2 {
+        vec![Signature::Scalar, Signature::Vector]
+    } else {
+        vec![Signature::Error; arg_count]
+    }
+}
 fn args_signature_networkdays(arg_count: usize) -> Vec<Signature> {
     if arg_count == 2 {
         vec![Signature::Scalar, Signature::Scalar]
@@ -1003,6 +1015,56 @@ fn args_signature_wrapcols(arg_count: usize) -> Vec<Signature> {
 // Given a function and a number of arguments this returns the arguments at each position
 // are expected to be scalars or vectors (array/ranges).
 // Sets signature::Error to all arguments if the number of arguments is incorrect.
+/// IronXL: true for a function with its own rule for an array in a scalar argument: a function
+/// that evaluates its arguments lazily, or that reads an argument as a name or a function. The lift
+/// of [`crate::functions::scalar_lift`] does not apply to it.
+pub(crate) fn has_own_array_rule(kind: &Function) -> bool {
+    matches!(
+        kind,
+        Function::If
+            | Function::Iferror
+            | Function::Ifna
+            | Function::Ifs
+            | Function::Switch
+            | Function::Choose
+            | Function::Let
+            | Function::Lambda
+            | Function::Makearray
+    )
+}
+
+/// IronXL: the static result of a call of `kind` with the lift of its scalar arguments. A
+/// function that gives one value gives an array when a scalar argument is an array or a range, with
+/// the broadcast size of these arguments.
+fn lifted_static_result(kind: &Function, args: &[Node], result: StaticResult) -> StaticResult {
+    if !matches!(result, StaticResult::Scalar) || has_own_array_rule(kind) {
+        return result;
+    }
+    let positions = scalar_argument_positions(kind, args.len());
+    broadcast_static_result(
+        args.iter()
+            .zip(positions)
+            .filter(|(_, scalar)| *scalar)
+            .map(|(arg, _)| arg),
+    )
+}
+
+/// IronXL: for each of the `arg_count` arguments of `kind`, true when the function reads the
+/// argument as one value (a scalar argument). The evaluation lifts such an argument over an array
+/// or a multi-cell range: see [`crate::functions::scalar_lift`].
+pub(crate) fn scalar_argument_positions(kind: &Function, arg_count: usize) -> Vec<bool> {
+    get_function_args_signature(kind, arg_count)
+        .iter()
+        .map(|signature| matches!(signature, Signature::Scalar))
+        .collect()
+}
+
+/// IronXL: true when the static analysis knows that `node` gives one value. A reference to one
+/// cell gives one value; a range, an array and a function with an unknown result do not.
+pub(crate) fn is_static_scalar(node: &Node) -> bool {
+    matches!(run_static_analysis_on_node(node), StaticResult::Scalar)
+}
+
 fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signature> {
     match kind {
         Function::And => vec![Signature::Vector; arg_count],
@@ -1169,8 +1231,8 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Days360 => args_signature_scalars(arg_count, 2, 1),
         Function::Weekday => args_signature_scalars(arg_count, 1, 1),
         Function::Weeknum => args_signature_scalars(arg_count, 1, 1),
-        Function::Workday => args_signature_scalars(arg_count, 2, 1),
-        Function::WorkdayIntl => args_signature_scalars(arg_count, 2, 2),
+        Function::Workday => args_signature_networkdays(arg_count),
+        Function::WorkdayIntl => args_signature_networkdays_intl(arg_count),
         Function::Yearfrac => args_signature_scalars(arg_count, 2, 1),
         Function::Isoweeknum => args_signature_scalars(arg_count, 1, 0),
         Function::Accrint => args_signature_scalars(arg_count, 6, 2),
@@ -1370,8 +1432,8 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
             }
         }
         Function::N => args_signature_scalars(arg_count, 1, 0),
-        Function::Sheets => args_signature_scalars(arg_count, 0, 1),
-        Function::Cell => args_signature_scalars(arg_count, 1, 1),
+        Function::Sheets => args_signature_sheet(arg_count),
+        Function::Cell => args_signature_cell(arg_count),
         Function::Info => args_signature_scalars(arg_count, 1, 1),
         Function::Daverage => vec![Signature::Vector, Signature::Scalar, Signature::Vector],
         Function::Dcount => vec![Signature::Vector, Signature::Scalar, Signature::Vector],
@@ -2013,7 +2075,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Sumproduct => StaticResult::Scalar,
         Function::Percentof => StaticResult::Scalar,
         Function::N => scalar_arguments(args),
-        Function::Sheets => scalar_arguments(args),
+        Function::Sheets => StaticResult::Scalar,
         Function::Cell => StaticResult::Unknown,
         Function::Info => StaticResult::Unknown,
         Function::Dget => not_implemented(args),

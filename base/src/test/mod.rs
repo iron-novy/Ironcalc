@@ -171,6 +171,7 @@ mod test_networkdays;
 mod test_now;
 mod test_percentage;
 mod test_range_evaluation;
+mod test_scalar_argument_arrays;
 mod test_set_functions_error_handling;
 mod test_shared_formula_index;
 mod test_sheet_names;
