@@ -91,6 +91,42 @@ fn rounded(value: f64, decimals: i32) -> f64 {
     to_precision(scaled.round() / scale, 15)
 }
 
+/// IronXL: the significant digits of `text`, a `{:e}` text, and its exponent.
+fn exponent_digits(text: &str) -> (Vec<u8>, i32) {
+    let (mantissa, exponent) = text.split_once('e').unwrap_or((text, "0"));
+    let digits = mantissa
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(|digit| digit - b'0')
+        .collect();
+    (digits, exponent.parse().unwrap_or_default())
+}
+
+// IronXL: more digits than the exact decimal text of any double has (at most 767), so `{:.800e}`
+// gives the exact value, then zeros.
+const EXACT_DIGITS: usize = 800;
+
+/// IronXL: the 15 significant digits of `size`, a positive finite value, as Excel reads them, and
+/// the exponent of the first digit. A value above the half rounds up. An exact tie at the 16th
+/// significant digit rounds toward zero, as Excel 16 does: the exact double 1234567890123445 gives
+/// 1.23456789012344e15 and 1234567890123435 gives 1.23456789012343e15. Rust `{:.14e}` rounds an
+/// exact tie half to even, so it gives 1.23456789012344e15 for the second. Only a 16th digit of 5
+/// can be such a tie, so only then the exact digits are read.
+fn fifteen_digits(size: f64) -> (Vec<u8>, i32) {
+    let rounded = exponent_digits(&format!("{size:.14e}"));
+    let (sixteen, _) = exponent_digits(&format!("{size:.15e}"));
+    if sixteen.len() != 16 || sixteen[15] != 5 {
+        return rounded;
+    }
+    let (mut exact, exponent) = exponent_digits(&format!("{size:.EXACT_DIGITS$e}"));
+    if exact.len() < 16 || exact[15] != 5 || exact[16..].iter().any(|digit| *digit != 0) {
+        return rounded;
+    }
+    // An exact tie: keep the 15 digits.
+    exact.truncate(15);
+    (exact, exponent)
+}
+
 /// IronXL: the whole digits and the digits after the point of the size of `value` times 10 to the
 /// `shift`, rounded to `decimals` digits after the point, half away from zero. The digits are the
 /// 15 significant digits of the value, as Excel reads them, then zeros, and the shift only moves
@@ -104,14 +140,7 @@ fn shifted_digits(value: f64, shift: i32, decimals: i32) -> (Vec<char>, Vec<char
     if size == 0.0 {
         return (vec![], vec![]);
     }
-    let form = format!("{size:.14e}");
-    let (mantissa, exponent) = form.split_once('e').unwrap_or((&form, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or_default();
-    let mut digits: Vec<u8> = mantissa
-        .bytes()
-        .filter(u8::is_ascii_digit)
-        .map(|digit| digit - b'0')
-        .collect();
+    let (mut digits, exponent) = fifteen_digits(size);
     // The count of the digits before the point.
     let mut point = exponent + shift + 1;
     let kept = point + decimals;
@@ -258,14 +287,15 @@ fn cell_general(value: f64) -> String {
     )
 }
 
-/// IronXL: the text of the literal parts of a General section. A space of `_x` or `*x` gives one
-/// space, as for a number.
+/// IronXL: the text of the literal parts of a General section. A space of `_x` gives one space,
+/// and a fill `*x` gives nothing, as in Excel `TEXT`.
 fn literal_text(tokens: &[TextToken]) -> String {
     tokens
         .iter()
         .map(|token| match token {
             TextToken::Literal(c) => c.to_string(),
             TextToken::Text(t) => t.clone(),
+            TextToken::Spacer(_) => String::new(),
             _ => " ".to_string(),
         })
         .collect()
@@ -496,9 +526,9 @@ pub fn text_function_code(code: &str) -> String {
 
 /// IronXL: the text that the code `format` shows for the text `value`, as Excel shows it. The text
 /// section is the fourth section, or the only section when it holds `@`. Quoted text and literals
-/// show as they are, `@` shows `value`, and `_x` and `*x` show one space, as for a number. A color
-/// shows nothing, and an empty fourth section shows an empty text. None when the code has no text
-/// section, or the section holds a token for a number or a date, such as `0`.
+/// show as they are, `@` shows `value`, `_x` shows one space, and a fill `*x` shows nothing, as for
+/// a number. A color shows nothing, and an empty fourth section shows an empty text. None when the
+/// code has no text section, or the section holds a token for a number or a date, such as `0`.
 pub fn format_text(value: &str, format: &str) -> Option<String> {
     let mut parser = Parser::new(format);
     parser.parse();
@@ -520,7 +550,9 @@ pub fn format_text(value: &str, format: &str) -> Option<String> {
         match token {
             TextToken::Literal(c) => text.push(*c),
             TextToken::Text(t) => text.push_str(t),
-            TextToken::Ghost(_) | TextToken::Spacer(_) => text.push(' '),
+            TextToken::Ghost(_) => text.push(' '),
+            // IronXL: a fill `*x` gives nothing, as in Excel `TEXT`.
+            TextToken::Spacer(_) => {}
             TextToken::Raw => text.push_str(value),
             _ => return None,
         }
@@ -528,9 +560,9 @@ pub fn format_text(value: &str, format: &str) -> Option<String> {
     Some(text)
 }
 
-// IronXL: the number of sections of the code `format`: one more than the count of the `;` that
-// are not quoted or escaped.
-fn section_count(format: &str) -> usize {
+/// IronXL: the number of sections of the code `format`: one more than the count of the `;` that
+/// are not quoted or escaped. A final `;` counts, so `0;0;0;0;` has 5 sections.
+pub fn section_count(format: &str) -> usize {
     let mut lexer = Lexer::new(format);
     let mut count = 1;
     loop {
@@ -564,6 +596,27 @@ pub fn format_number_with_date_system(
     )
 }
 
+// IronXL: the most sections in a code: positive, negative, zero, and text.
+const MAX_SECTIONS: usize = 4;
+
+/// IronXL: whether Excel refuses the whole code `format` in `TEXT`, for each value: a number, a
+/// text, a logical value, and an empty value. Excel 16.0 refuses a code with more than 4 sections,
+/// as `0;0;0;@;`, and a code with `@` in a place that the parser refuses, as `0 @`, `yyyy@`, and
+/// `@;0` (`ParsePart::is_misplaced_text_placeholder`). The parser reads each section, so `0;@;0`
+/// is refused for 1.5 too. Other invalid sections stay lazy: a value refuses them only when it
+/// uses them.
+pub fn is_refused_text_function_code(format: &str) -> bool {
+    if section_count(format) > MAX_SECTIONS {
+        return true;
+    }
+    let mut parser = Parser::new(format);
+    parser.parse();
+    parser
+        .parts
+        .iter()
+        .any(ParsePart::is_misplaced_text_placeholder)
+}
+
 // IronXL: the most UTF-16 code units in a text that `TEXT` gives, as in Excel 16.0.
 const TEXT_MAX_LENGTH: usize = 255;
 
@@ -575,8 +628,8 @@ pub fn is_text_too_long(text: &str) -> bool {
 }
 
 /// IronXL: formats a number for `TEXT` like `format_number_with_date_system`. A General section
-/// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code of two or
-/// more sections that all hold `@` gives `#VALUE!`, as in Excel: `TEXT(-1.5,"@;@")`. A text of
+/// gives the `TEXT` text of Excel, with at most 11 characters (`text_general`). A code that
+/// `is_refused_text_function_code` refuses gives `#VALUE!`, as in Excel: `TEXT(1.5,"0 @")`. A text of
 /// more than 255 UTF-16 code units gives `#VALUE!`, as in Excel: `TEXT(1E+300,"0")`. The display
 /// text (`format_number`) keeps the whole text.
 pub fn format_text_number(
@@ -597,19 +650,16 @@ pub fn format_text_number(
     formatted
 }
 
-// IronXL: whether the section `part` holds `@`, the text of a text value.
+// IronXL: whether the section `part` holds `@`, the text of a text value. A section with `@` in a
+// place that Excel refuses holds `@` too, so the cell path does not use it for a number.
 fn has_raw(part: &ParsePart) -> bool {
     let tokens = match part {
         ParsePart::Number(p) => &p.tokens,
         ParsePart::Date(p) => &p.tokens,
-        ParsePart::Error(..) | ParsePart::General(..) | ParsePart::Fraction(..) => return false,
+        ParsePart::Error(..) => return part.is_misplaced_text_placeholder(),
+        ParsePart::General(..) | ParsePart::Fraction(..) => return false,
     };
     tokens.iter().any(|t| matches!(t, TextToken::Raw))
-}
-
-// IronXL: true when `part` holds a date code and `@`, such as `yyyy@`. Excel refuses such a code.
-fn is_date_with_raw(part: &ParsePart) -> bool {
-    matches!(part, ParsePart::Date(..)) && has_raw(part)
 }
 
 /// IronXL: the section of `number_section` for a value.
@@ -699,9 +749,8 @@ fn general_with_decimal(text: String, locale: &Locale) -> String {
 }
 
 /// IronXL: formats a number; `general` gives the text of a General section. With
-/// `refuse_only_text_sections`, a code of two or more sections that all hold `@` gives `#VALUE!`,
-/// and so does a code with a section that holds a date code and `@`.
-/// Else a code with no number section gives the General text of the number, without the literal
+/// `refuse_text_function_codes`, a code that `is_refused_text_function_code` refuses gives
+/// `#VALUE!`. Else a code with no number section gives the General text of the number, without the literal
 /// text of the section: 0.5 with `"a"@` gives `0.5`.
 fn format_number_with_general(
     value_original: f64,
@@ -709,7 +758,7 @@ fn format_number_with_general(
     locale: &Locale,
     date_system: DateSystem,
     general: fn(f64) -> String,
-    refuse_only_text_sections: bool,
+    refuse_text_function_codes: bool,
 ) -> Formatted {
     let mut parser = Parser::new(format);
     parser.parse();
@@ -740,22 +789,15 @@ fn format_number_with_general(
             error: Some("Too many parts".to_owned()),
         };
     }
-    // IronXL: Excel refuses a code of two or more sections that all hold `@`, such as `@;@`, so
-    // `TEXT` gives `#VALUE!` for each number with it. A code with one `@` section is accepted.
-    if refuse_only_text_sections && parts.len() > 1 && parts.iter().all(has_raw) {
+    // IronXL: Excel refuses a code with `@` in a wrong place, such as `0 @`, `yyyy@`, and `@;0`,
+    // or with more than 4 sections, so `TEXT` gives `#VALUE!` for each number with it. The cell
+    // path does not use a section with `@` for a number, and shows the General text when no
+    // other section is left.
+    if refuse_text_function_codes && is_refused_text_function_code(format) {
         return Formatted {
             text: "#VALUE!".to_owned(),
             color: None,
-            error: Some("Only text sections".to_owned()),
-        };
-    }
-    // IronXL: Excel refuses a code with a section that holds a date code and `@`, such as `yyyy@`,
-    // so `TEXT` gives `#VALUE!` for each number with it. The cell path shows the General text.
-    if refuse_only_text_sections && parts.iter().any(is_date_with_raw) {
-        return Formatted {
-            text: "#VALUE!".to_owned(),
-            color: None,
-            error: Some("Date and text in one section".to_owned()),
+            error: Some("Text placeholder in a wrong place".to_owned()),
         };
     }
     // IronXL: a condition picks the section, as `number_section` tells. A number does not use a
@@ -862,9 +904,8 @@ fn format_number_with_general(
                         text = format!("{text} ");
                     }
                     TextToken::Spacer(_) => {
-                        // we just leave a whitespace
-                        // This is what the TEXT function does
-                        text = format!("{text} ");
+                        // IronXL: a fill `*x` gives nothing, as in Excel `TEXT`. The text has
+                        // no column width to fill.
                     }
                     TextToken::Raw => {
                         text = format!("{text}{value}");
@@ -1115,10 +1156,12 @@ fn format_number_with_general(
             // IronXL: a section with no digit placeholder, such as `@`, does not round the value.
             let has_digits = p.digit_count > 0 || p.precision > 0 || p.is_scientific;
             // IronXL: each `%` moves the point two places to the right, and each scaling comma
-            // three places to the left.
-            let shift = 2 * p.percent - 3 * p.comma;
+            // three places to the left. In a scientific section, a `%` is only text and does not
+            // scale the value, as Excel shows 1234 with `0.00E+00%` as `1.23E+03%`.
+            let percent = if p.is_scientific { 0 } else { p.percent };
+            let shift = 2 * percent - 3 * p.comma;
             let unscaled = value;
-            value = value * 100.0_f64.powi(p.percent) / (1000.0_f64.powi(p.comma));
+            value = value * 100.0_f64.powi(percent) / (1000.0_f64.powi(p.comma));
             let mut exponent_part: Vec<char> = vec![];
             let mut exponent_is_negative = false;
             if p.is_scientific {
@@ -1173,6 +1216,10 @@ fn format_number_with_general(
                 value < 0.0
             };
             let mut needs_period = false;
+            // IronXL: a zero in a scientific section shows `0` for each `#` and each `?` before
+            // the point, with the thousands separator, as Excel shows 0 with `##0.0E+0` as
+            // `000.0E+0`, with `#E+0` as `0E+0`, and with `#,##0.0E+0` as `0,000.0E+0`.
+            let zero_scientific = p.is_scientific && value == 0.0;
 
             for token in tokens {
                 match token {
@@ -1188,9 +1235,8 @@ fn format_number_with_general(
                         text = format!("{text} ");
                     }
                     TextToken::Spacer(_) => {
-                        // we just leave a whitespace
-                        // This is what the TEXT function does
-                        text = format!("{text} ");
+                        // IronXL: a fill `*x` gives nothing, as in Excel `TEXT`. The text has
+                        // no column width to fill.
                     }
                     TextToken::Raw => {
                         // IronXL: `@` in a section with no digit placeholder shows the General text
@@ -1230,9 +1276,10 @@ fn format_number_with_general(
                             if ln <= digit_count {
                                 // The number of digits is less or equal than the number of digit tokens
                                 // i.e. the value is 123 and the format_code is ##### (ln = 3 and digit_count = 5)
-                                if !(number_index < 0 && digit.kind == '#') {
+                                let kind = if zero_scientific { '0' } else { digit.kind };
+                                if !(number_index < 0 && kind == '#') {
                                     let c = if number_index < 0 {
-                                        if digit.kind == '0' {
+                                        if kind == '0' {
                                             '0'
                                         } else {
                                             // digit.kind = '?'
@@ -1241,9 +1288,18 @@ fn format_number_with_general(
                                     } else {
                                         int_part[number_index as usize]
                                     };
+                                    // IronXL: a value with no whole digit shows `0` for each
+                                    // `0` placeholder, so the groups count the placeholders, as
+                                    // Excel shows 0 with `#,##0.0E+0` and `0,000.0` as
+                                    // `0,000.0E+0` and `0,000.0`.
+                                    let digits_left = if ln == 0 && c == '0' {
+                                        digit_count - digit_index
+                                    } else {
+                                        ln - digit_index
+                                    };
                                     let sep = if use_group_separator(
                                         p.use_thousands,
-                                        ln - digit_index,
+                                        digits_left,
                                         &group_sizes,
                                     ) {
                                         &group_separator
@@ -1517,18 +1573,44 @@ fn parse_two_part_date(
         return Ok((serial(day, month, year)?, "d-mmm".to_string()));
     }
     let (month, _) = parse_month_name(first, locale).ok_or_else(error)?;
-    let number = second.parse::<u32>().map_err(|_| error())?;
-    match second.len() {
-        // A month name and a year, such as `Jan 2020`.
-        4 => Ok((serial(1, month, number as i32)?, "mmm-yy".to_string())),
+    parse_month_and_number(month, second, date_system, current_year)
+}
+
+/// IronXL: reads the number after a month, as Excel (en-US) reads `Jan 2020`, `Jan 2`, `1/2020`,
+/// and `1/2`. `number` has ASCII digits only. Gives the date serial number and the date format.
+///
+/// - A 4-digit number is a year. The date is the first day of `month`, such as `Jan 2020` or
+///   `1/2020` for 1 January 2020.
+/// - A number of 1 or 2 digits is that day in `current_year`, such as `Jan 2` or `1/2`. When the
+///   number is not a day of `month` in `current_year`, it is a 2-digit year (see
+///   `two_digit_year`), and the date is the first day of `month`, such as `Jan-32` or `1/32` for
+///   1 January 1932.
+/// - A number of other length is not a date.
+///
+/// `date_text_serial` refuses a date outside the dates of the date system, such as `1/1899`.
+/// `parse_two_part_date` (a month name) and `parse_month_and_day` (a month number) use this rule.
+fn parse_month_and_number(
+    month: u32,
+    number: &str,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Result<(i32, String), String> {
+    let error = || "Not a valid date".to_string();
+    let serial = |day: u32, month: u32, year: i32| {
+        date_text_serial(day, month, year, date_system).map_err(|_| error())
+    };
+    let value = number.parse::<u32>().map_err(|_| error())?;
+    match number.len() {
+        // A month and a year, such as `Jan 2020`.
+        4 => Ok((serial(1, month, value as i32)?, "mmm-yy".to_string())),
         1 | 2 => {
             let year = current_year.ok_or_else(error)?;
-            match serial(number, month, year) {
-                // A month name and a day, such as `Jan 2`.
+            match serial(value, month, year) {
+                // A month and a day, such as `Jan 2`.
                 Ok(day) => Ok((day, "d-mmm".to_string())),
-                // A month name and a 2-digit year, such as `Jan-32`.
+                // A month and a 2-digit year, such as `Jan-32`.
                 Err(_) => Ok((
-                    serial(1, month, two_digit_year(number as i32))?,
+                    serial(1, month, two_digit_year(value as i32))?,
                     "mmm-yy".to_string(),
                 )),
             }
@@ -1564,11 +1646,17 @@ pub(crate) fn parse_two_part_date_text(
     parse_two_part_date(first, second, locale, date_system, current_year)
 }
 
-/// IronXL: reads a month number, `/` and a day number, such as `1/2`, as that day in
-/// `current_year`, as Excel (en-US) does: `=INT("1/2 ")` gives 2 January of the current year. The
-/// parts keep the order of the locale. Each part has 1 or 2 digits. Gives the date serial number and
-/// the format `d-mmm`. `current_year` is the year of the host clock; without it (`None`), the text
-/// does not read as a date.
+/// IronXL: reads two number parts with `/`, such as `1/2`, `1/2020`, or `2/30`, as Excel (en-US)
+/// does. Gives the date serial number and the date format.
+///
+/// - A locale with the month first (en-US) reads a month number of 1 or 2 digits, then the number
+///   after it as `parse_month_and_number` says. So `=INT("1/2 ")` gives 2 January of the current
+///   year, `=INT("1/2020")` gives 1 January 2020, and `=INT("2/30")` gives 1 February 1930.
+/// - A locale with the day first reads a day and a month number, each of 1 or 2 digits, as that day
+///   in `current_year`.
+///
+/// `current_year` is the year of the host clock; without it (`None`), a text that needs the
+/// current year does not read as a date.
 fn parse_month_and_day(
     first: &str,
     second: &str,
@@ -1577,13 +1665,12 @@ fn parse_month_and_day(
     current_year: Option<i32>,
 ) -> Result<(i32, String), String> {
     let error = || "Not a valid date".to_string();
-    let (month_str, day_str) = if locale.dates.date_formats.short.starts_with('d') {
-        (second, first)
-    } else {
-        (first, second)
-    };
-    let (day, _) = parse_day(day_str)?;
-    let (month, _) = parse_month(month_str, locale)?;
+    if !locale.dates.date_formats.short.starts_with('d') {
+        let (month, _) = parse_month(first, locale)?;
+        return parse_month_and_number(month, second, date_system, current_year);
+    }
+    let (day, _) = parse_day(first)?;
+    let (month, _) = parse_month(second, locale)?;
     let year = current_year.ok_or_else(error)?;
     let serial = date_text_serial(day, month, year, date_system).map_err(|_| error())?;
     Ok((serial, "d-mmm".to_string()))
@@ -1607,7 +1694,8 @@ fn parse_month_and_day(
 //
 // NOTE 1: The separator has to be the same
 // NOTE 2: In some engines "2/3" is implemented ad "2/March of the present year". IronXL: "1/2" reads
-// as 2 January of the present year (see `parse_month_and_day`).
+// as 2 January of the present year, "1/2020" as 1 January 2020, and "2/30" as 1 February 1930
+// (see `parse_month_and_day`).
 // NOTE 3: I did not implement the "short date"
 //
 // IronXL: the date text can have white space before and after it. A month name in the first or the
@@ -1615,8 +1703,8 @@ fn parse_month_and_day(
 // read. Number parts keep the order of the locale. A text without a separator reads as a long date
 // (see `parse_long_date`). A text of two parts with a month name, with `/`, `-`, or white space
 // between them, reads as `parse_two_part_date` says, such as "Jan 2020" or "2-Jan". Two number
-// parts with `/` read as `parse_month_and_day` says, such as "1/2". `current_year` is the year of
-// the host clock, as `TODAY` reads it.
+// parts with `/` read as `parse_month_and_day` says, such as "1/2" or "1/2020". `current_year` is
+// the year of the host clock, as `TODAY` reads it.
 pub(crate) fn parse_date(
     value: &str,
     locale: &Locale,
@@ -1902,6 +1990,25 @@ pub(crate) fn parse_date_time(
         serial_number as f64 + fraction,
         format!("{date_format} {time_format}"),
     ))
+}
+
+/// IronXL: reads a date and time text as `parse_date_time` does, and gives only the fraction of the
+/// day of its time part. `TIMEVALUE` uses it, because Excel ignores the date part of the text. The
+/// date part must be a date that `parse_date` reads, so `2/29/1900 10:00` gives the fraction of
+/// `10:00` in a 1900 workbook. The time part comes from `parse_time` directly, not from the serial
+/// number minus its integer part, so it is equal to the fraction of the time text alone.
+pub(crate) fn parse_date_time_fraction(
+    value: &str,
+    locale: &Locale,
+    date_system: DateSystem,
+    current_year: Option<i32>,
+) -> Result<f64, String> {
+    let (_, (fraction, _)) = parse_date_and_time(
+        value,
+        |date| parse_date(date, locale, date_system, current_year),
+        parse_time,
+    )?;
+    Ok(fraction)
 }
 
 /// IronXL: the whole days that the time text of a `DATEVALUE` text adds to its date, as Excel

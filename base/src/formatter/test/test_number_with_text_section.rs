@@ -39,7 +39,6 @@ fn the_only_number_section_before_a_text_section_keeps_the_sign() {
         (1.5, "0.00;@", "1.50"),
         (0.0, "0.00;@", "0.00"),
         (-1.5, "\"x\"0.00;@", "-x1.50"),
-        (-5.0, "0.00;@;@;@", "-5.00"),
     ]);
 }
 
@@ -49,7 +48,6 @@ fn two_number_sections_before_a_text_section_pick_by_the_sign() {
         (0.0, "0.00;0.0;@", "0.00"),
         (1.5, "0.00;0.0;@", "1.50"),
         (-1.5, "0.00;0.0;@", "1.5"),
-        (-1.5, "0.00;(0.00);@;@", "(1.50)"),
     ]);
 }
 
@@ -67,10 +65,10 @@ fn codes_without_a_number_section_before_the_text_section_keep_their_texts() {
     ]);
 }
 
-// IronXL: Excel refuses a code of two or more sections that all hold `@`. `TEXT` gives `#VALUE!`
-// for each number with such a code. The cell path gives the General text of the number with its
-// sign, as the IronXL display text does for a code that Excel refuses. A code with one `@` section
-// is accepted.
+// IronXL: Excel refuses a code with `@` in a section that is not the last, such as `@;@`. `TEXT`
+// gives `#VALUE!` for each number with such a code. The cell path gives the General text of the
+// number with its sign, as the IronXL display text does for a code that Excel refuses. A code with
+// one `@` section is accepted.
 #[test]
 fn a_code_with_only_text_sections_gives_value_error_in_text() {
     let locale = get_default_locale();
@@ -93,7 +91,7 @@ fn a_code_with_only_text_sections_gives_value_error_in_text() {
         assert_eq!(text.text, "#VALUE!", "TEXT of {value} with {code}");
         assert_eq!(
             text.error.as_deref(),
-            Some("Only text sections"),
+            Some("Text placeholder in a wrong place"),
             "TEXT of {value} with {code}"
         );
     }
@@ -102,7 +100,7 @@ fn a_code_with_only_text_sections_gives_value_error_in_text() {
         assert_eq!(text.text, "#VALUE!", "TEXT of {value} with {code}");
         assert_eq!(
             text.error.as_deref(),
-            Some("Only text sections"),
+            Some("Text placeholder in a wrong place"),
             "TEXT of {value} with {code}"
         );
     }
@@ -162,7 +160,35 @@ fn a_date_code_and_a_text_section_in_one_section_give_value_error_in_text() {
     }
     let mixed = format_text_number(1.5, "0;yyyy@", locale, DateSystem::Date1900);
     assert_eq!(mixed.text, "#VALUE!");
-    assert_eq!(mixed.error.as_deref(), Some("Date and text in one section"));
+    assert_eq!(
+        mixed.error.as_deref(),
+        Some("Text placeholder in a wrong place")
+    );
+}
+
+// IronXL: Excel refuses a code with `@` in a section that is not the last, also after a number
+// section, such as `0.00;@;@`. `TEXT` gives `#VALUE!` for each number. The cell path does not use
+// a section with `@` for a number, so it keeps the text of the number section.
+#[test]
+fn a_text_section_before_the_last_section_gives_value_error_in_text() {
+    let locale = get_default_locale();
+    for (value, code, cell_text) in [
+        (-5.0, "0.00;@;@;@", "-5.00"),
+        (-1.5, "0.00;(0.00);@;@", "(1.50)"),
+        (-1.5, "0.00;@;@", "-1.50"),
+        (1.5, "0;@;0", "2"),
+    ] {
+        let cell = format_number(value, code, locale);
+        assert_eq!(cell.text, cell_text, "{value} with {code}");
+        assert_eq!(cell.error, None, "{value} with {code}");
+        let text = format_text_number(value, code, locale, DateSystem::Date1900);
+        assert_eq!(text.text, "#VALUE!", "TEXT of {value} with {code}");
+        assert_eq!(
+            text.error.as_deref(),
+            Some("Text placeholder in a wrong place"),
+            "TEXT of {value} with {code}"
+        );
+    }
 }
 
 #[test]

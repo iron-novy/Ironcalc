@@ -68,7 +68,13 @@ pub struct DatePart {
     pub tokens: Vec<TextToken>,
 }
 
-pub struct ErrorPart {}
+/// A section that the parser cannot read. IronXL: `text_placeholder` is true when the section holds
+/// `@` in a place that Excel refuses: with a number or a date code, as in `0 @` and `yyyy@`, or in a
+/// section that is not the last, as in `@;0`. Excel refuses the whole code then, for each value.
+#[derive(Default)]
+pub struct ErrorPart {
+    pub text_placeholder: bool,
+}
 
 /// IronXL: a fraction section, such as `# ?/?` or `?/8`. The section shows the text of `before`,
 /// the whole part in the places of `whole`, the text of `between`, the fraction, and the text of
@@ -138,6 +144,15 @@ impl ParsePart {
             ParsePart::General(..) => false,
             ParsePart::Fraction(..) => false,
         }
+    }
+    /// IronXL: whether the section holds `@` in a place that Excel refuses, as `0 @` and `@;0`.
+    pub fn is_misplaced_text_placeholder(&self) -> bool {
+        matches!(
+            self,
+            ParsePart::Error(ErrorPart {
+                text_placeholder: true
+            })
+        )
     }
     /// IronXL: the condition of the section, as `[>=1000]`. An invalid section has none.
     pub fn condition(&self) -> Option<&(Compare, f64)> {
@@ -258,7 +273,7 @@ fn fraction_part(
         )
     };
     if !before.iter().chain(&between).chain(&after).all(is_literal) {
-        return ParsePart::Error(ErrorPart {});
+        return ParsePart::Error(ErrorPart::default());
     }
     // IronXL: Excel refuses a fixed denominator with a digit placeholder, as `?/1?`, a digit from 1 to 9 after a digit
     // placeholder of a denominator, and a second `/` after the fraction, as `# ?/?/`.
@@ -273,7 +288,7 @@ fn fraction_part(
             .iter()
             .any(|token| matches!(token, TextToken::Literal('/')))
     {
-        return ParsePart::Error(ErrorPart {});
+        return ParsePart::Error(ErrorPart::default());
     }
     ParsePart::Fraction(FractionPart {
         color,
@@ -590,7 +605,7 @@ impl Parser {
                     tokens.push(TextToken::Raw);
                 }
                 Token::ILLEGAL => {
-                    return ParsePart::Error(ErrorPart {});
+                    return ParsePart::Error(ErrorPart::default());
                 }
                 Token::EOF => {}
                 Token::ElapsedHour => {
@@ -628,11 +643,37 @@ impl Parser {
             last_token_is_second = token_is_second;
             token = next_token;
         }
+        // IronXL: Excel reads `@` only in the last section, with literal parts only, as in `0;@`
+        // and `"x"@`. With a number or a date code in the section, as in `0 @`, `General @`, and
+        // `yyyy@`, or in a section that a `;` ends, as in `@;0` and `@;`, Excel refuses the code.
+        // A quoted `"@"` and an escaped `\@` are literal text, as in `0"@"` and `\@0`.
+        let has_code = percent > 0
+            || comma > 0
+            || use_thousands
+            || is_scientific
+            || general_at.is_some()
+            || tokens.iter().any(|token| {
+                !matches!(
+                    token,
+                    TextToken::Literal(_)
+                        | TextToken::Text(_)
+                        | TextToken::Ghost(_)
+                        | TextToken::Spacer(_)
+                        | TextToken::Raw
+                )
+            });
+        if tokens.iter().any(|token| matches!(token, TextToken::Raw))
+            && (has_code || token == Token::Separator)
+        {
+            return ParsePart::Error(ErrorPart {
+                text_placeholder: true,
+            });
+        }
         if let Some(at) = general_at {
             // IronXL: `General` goes with literal parts only, as Excel reads `"x"General`. With a
             // digit placeholder, a date part, or another code part, the section is invalid.
             if !only_literals {
-                return ParsePart::Error(ErrorPart {});
+                return ParsePart::Error(ErrorPart::default());
             }
             let after = tokens.split_off(at);
             return ParsePart::General(GeneralPart {
@@ -643,7 +684,7 @@ impl Parser {
         }
         if is_date {
             if is_number {
-                return ParsePart::Error(ErrorPart {});
+                return ParsePart::Error(ErrorPart::default());
             }
             ParsePart::Date(DatePart {
                 color,
@@ -655,7 +696,7 @@ impl Parser {
             // IronXL: a fraction goes with literal parts only. A point, a comma, a percent sign,
             // or an exponent makes the section invalid.
             if has_number_part {
-                return ParsePart::Error(ErrorPart {});
+                return ParsePart::Error(ErrorPart::default());
             }
             fraction_part(tokens, slash, color, condition)
         } else if tokens
@@ -663,7 +704,7 @@ impl Parser {
             .any(|token| matches!(token, TextToken::Denominator(_)))
         {
             // IronXL: a digit from 1 to 9 outside a fixed denominator is not valid.
-            ParsePart::Error(ErrorPart {})
+            ParsePart::Error(ErrorPart::default())
         } else {
             ParsePart::Number(NumberPart {
                 color,
