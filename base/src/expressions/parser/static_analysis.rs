@@ -295,6 +295,7 @@ pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
 }
 
 /// The result of the static analysis of a node
+#[derive(Debug, PartialEq)]
 pub enum StaticResult {
     // The result of the evaluation is a single value (number, string, boolean, error)
     Scalar,
@@ -445,6 +446,45 @@ fn not_implemented(_args: &[Node]) -> StaticResult {
 /// columns of the criteria.
 fn criteria_static_result(args: &[Node], first: usize) -> StaticResult {
     broadcast_static_result(args.iter().skip(first).step_by(2))
+}
+
+/// IronXL: `ROW` (`rows` true) and `COLUMN` (`rows` false) of a range of more than one row or column
+/// give an array of one row number for each row (rows x 1), or one column number for each column
+/// (1 x columns), as in Excel. No argument, one cell, and a range of one row or column give a
+/// scalar. A computed reference, such as `OFFSET` or a name, gives an unknown shape.
+fn static_analysis_row_column(args: &[Node], rows: bool) -> StaticResult {
+    match args {
+        [Node::RangeKind {
+            row1,
+            column1,
+            row2,
+            column2,
+            absolute_row1,
+            absolute_column1,
+            absolute_row2,
+            absolute_column2,
+            ..
+        }] => {
+            let (first, last, same_kind) = if rows {
+                (row1, row2, absolute_row1 == absolute_row2)
+            } else {
+                (column1, column2, absolute_column1 == absolute_column2)
+            };
+            if !same_kind {
+                // One end absolute and one relative: the size depends on the formula cell.
+                return StaticResult::Unknown;
+            }
+            let count = (last - first).abs() + 1;
+            match (count, rows) {
+                (1, _) => StaticResult::Scalar,
+                (_, true) => StaticResult::Array(count, 1),
+                (_, false) => StaticResult::Array(1, count),
+            }
+        }
+        // No argument, one cell, or more than one argument (an error) give a scalar.
+        [] | [Node::ReferenceKind { .. }] | [_, _, ..] => StaticResult::Scalar,
+        _ => StaticResult::Unknown,
+    }
 }
 
 fn static_analysis_offset(args: &[Node]) -> StaticResult {
@@ -1739,7 +1779,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Atan2 => scalar_arguments(args),
         Function::Atanh => scalar_arguments(args),
         Function::Choose => scalar_arguments(args),
-        Function::Column => not_implemented(args),
+        Function::Column => static_analysis_row_column(args, false),
         Function::Columns => not_implemented(args),
         Function::Cos => scalar_arguments(args),
         Function::Cosh => scalar_arguments(args),
@@ -1794,7 +1834,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         // IronXL: MATCH gives one position for each element of its lookup_value.
         Function::Match => broadcast_static_result(args.iter().take(1)),
         Function::Offset => static_analysis_offset(args),
-        Function::Row => StaticResult::Scalar,
+        Function::Row => static_analysis_row_column(args, true),
         Function::Rows => not_implemented(args),
         Function::Vlookup => not_implemented(args),
         Function::Vstack => StaticResult::Unknown,

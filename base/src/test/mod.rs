@@ -43,6 +43,7 @@ mod test_fn_count;
 mod test_fn_count_arrays;
 mod test_fn_depreciation;
 mod test_fn_financial_simple;
+mod test_fn_row_column_arrays;
 mod test_forecast;
 mod test_formula_defined_names;
 mod test_if_reference;
