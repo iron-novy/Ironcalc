@@ -4,7 +4,7 @@ use crate::{
     formatter::{
         dates::DateSystem,
         format::{
-            parse_date, parse_date_time, parse_formatted_number,
+            parse_date, parse_date_time, parse_date_time_fraction, parse_formatted_number,
             parse_formatted_number_with_date_system,
         },
     },
@@ -630,4 +630,29 @@ fn date_text_with_a_month_name_errors() {
     ] {
         assert!(parse(text, &["$"]).is_err(), "{text}");
     }
+}
+
+// IronXL: the date and time reader of TIMEVALUE gives the fraction of the day of the time part
+// only. The date part reads in the date system of the workbook.
+#[test]
+fn date_time_fraction_gives_the_time_part() {
+    let locale = get_default_locale();
+    let fraction =
+        |text: &str, date_system| parse_date_time_fraction(text, locale, date_system, None);
+    assert_eq!(
+        fraction("2/29/1900 10:00", DateSystem::Date1900),
+        Ok(10.0 / 24.0)
+    );
+    assert_eq!(
+        fraction("Jan 2, 2020 6:30 PM", DateSystem::Date1900),
+        Ok(1_110.0 / 1_440.0)
+    );
+    assert_eq!(
+        fraction("2/29/1900 10:00", DateSystem::Date1904),
+        Err("Not a valid date and time".to_string())
+    );
+    assert_eq!(
+        fraction("10:00", DateSystem::Date1900),
+        Err("Not a valid date and time".to_string())
+    );
 }

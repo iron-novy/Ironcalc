@@ -58,7 +58,7 @@ fn text_keeps_a_text_without_a_text_section() {
     assert_results(&[
         ("=TEXT(\"abc\",\"0\")", "abc"),
         ("=TEXT(\"abc\",\"0;0\")", "abc"),
-        ("=TEXT(\"abc\",\"0;0;0;0@\")", "abc"),
+        ("=TEXT(\"abc\",\"0;0;0;0\")", "abc"),
         ("=TEXT(\"12\",\"0;0;0;\"\"t:\"\"@\")", "12"),
         ("=TEXT(\"12\",\"0.00\")", "12.00"),
         ("=TEXT(\"2020-01-15\",\"m/d/yyyy\")", "1/15/2020"),

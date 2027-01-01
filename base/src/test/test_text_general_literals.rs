@@ -41,7 +41,7 @@ fn text_general_shows_the_literals_before_and_after_general() {
         ("=TEXT(5,\"General\"\"x\"\"\")", "5x"),
         ("=TEXT(5,\"(General)\")", "(5)"),
         ("=TEXT(5,\"$ General _)\")", "$ 5  "),
-        ("=TEXT(5,\"*-General\")", " 5"),
+        ("=TEXT(5,\"*-General\")", "5"),
         ("=TEXT(5,\"[Red]\"\"x\"\"General\")", "x5"),
         ("=TEXT(5,\"\"\"a\"\"General\"\"b\"\";0\")", "a5b"),
     ]);

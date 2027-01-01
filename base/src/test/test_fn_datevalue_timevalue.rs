@@ -109,3 +109,95 @@ fn datevalue_earlier_texts_keep_their_results() {
     assert_eq!(model._get_text("A6"), *"#VALUE!");
     assert_eq!(model._get_text("A7"), *"60");
 }
+
+// IronXL: TIMEVALUE reads a date and time text with 29 February 1900, the fictional day of a 1900
+// workbook, through the shared date and time reader of VALUE. It gives the time part only, the
+// same number as TIMEVALUE of the time text alone.
+#[test]
+fn timevalue_date_and_time_text_with_29_february_1900() {
+    let mut model = new_empty_model();
+    let texts = [
+        "2/29/1900 10:00",
+        "Feb 29, 1900 10:00",
+        "29-Feb-1900 10:00",
+        "1900-02-29 10:00",
+        "2/29/1900 10:00 AM",
+    ];
+    model._set("B1", "=TIMEVALUE(\"10:00\")");
+    for (row, text) in texts.iter().enumerate() {
+        let row = row + 1;
+        model._set(&format!("A{row}"), &format!("=TIMEVALUE(\"{text}\")"));
+        model._set(&format!("C{row}"), &format!("=A{row}=$B$1"));
+        model._set(&format!("D{row}"), &format!("=VALUE(\"{text}\")"));
+    }
+    model.evaluate();
+
+    assert_eq!(model._get_text("B1"), *"0.416666667");
+    for (row, text) in texts.iter().enumerate() {
+        let row = row + 1;
+        assert_eq!(
+            model._get_text(&format!("A{row}")),
+            *"0.416666667",
+            "{text}"
+        );
+        assert_eq!(model._get_text(&format!("C{row}")), *"TRUE", "{text}");
+        assert_eq!(
+            model._get_text(&format!("D{row}")),
+            *"60.416666667",
+            "{text}"
+        );
+    }
+}
+
+// IronXL: TIMEVALUE ignores the date part of each date and time text that the shared date and
+// time reader reads. The result is the time part itself, not VALUE minus its integer part.
+#[test]
+fn timevalue_date_and_time_text_gives_the_time_part() {
+    let mut model = new_empty_model();
+    model._set("A1", "=TIMEVALUE(\"Jan 2, 2020 6:30 PM\")");
+    model._set("A2", "=TIMEVALUE(\"6:30 PM\")");
+    model._set("A3", "=A1=A2");
+    model._set("A4", "=TIMEVALUE(\"1/2/2020 12:00\")");
+    model._set("A5", "=TIMEVALUE(\"1/1/1900 10:00\")");
+    model._set("A6", "=TIMEVALUE(\"10:00\")");
+    model._set("A7", "=A5=A6");
+    model.evaluate();
+
+    assert_eq!(model._get_text("A1"), *"0.770833333");
+    assert_eq!(model._get_text("A3"), *"TRUE");
+    assert_eq!(model._get_text("A4"), *"0.5");
+    assert_eq!(model._get_text("A5"), *"0.416666667");
+    assert_eq!(model._get_text("A7"), *"TRUE");
+}
+
+// IronXL: a date part that is not a date keeps #VALUE!.
+#[test]
+fn timevalue_date_and_time_text_with_an_invalid_date() {
+    let mut model = new_empty_model();
+    let texts = ["2/29/1901 10:00", "2/30/1900 10:00", "abc 10:00"];
+    for (row, text) in texts.iter().enumerate() {
+        model._set(&format!("A{}", row + 1), &format!("=TIMEVALUE(\"{text}\")"));
+    }
+    model.evaluate();
+
+    for (row, text) in texts.iter().enumerate() {
+        assert_eq!(
+            model._get_text(&format!("A{}", row + 1)),
+            *"#VALUE!",
+            "{text}"
+        );
+    }
+}
+
+// IronXL: 29 February 1900 is not a date in a 1904 workbook.
+#[test]
+fn timevalue_date_and_time_text_with_29_february_1900_1904() {
+    let mut model = new_empty_model();
+    model.set_date_1904(true);
+    model._set("A1", "=TIMEVALUE(\"2/29/1900 10:00\")");
+    model._set("A2", "=TIMEVALUE(\"1/2/2020 12:00\")");
+    model.evaluate();
+
+    assert_eq!(model._get_text("A1"), *"#VALUE!");
+    assert_eq!(model._get_text("A2"), *"0.5");
+}
