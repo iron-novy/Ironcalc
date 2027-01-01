@@ -118,3 +118,54 @@ fn an_unknown_sheet_index_is_an_error_and_changes_nothing() {
     // B1 was given too, but nothing was recalculated.
     assert_eq!(model._get_text("B1"), "2");
 }
+
+#[test]
+fn a_partial_evaluation_records_no_support_and_a_whole_evaluation_records_it_again() {
+    use crate::expressions::types::CellReferenceIndex;
+    let mut model = new_empty_model();
+    model._set("A1", "1");
+    model._set("B1", "=A1*2");
+    let b1 = CellReferenceIndex {
+        sheet: 0,
+        row: 1,
+        column: 2,
+    };
+    model.evaluate_cells(&[B1]).unwrap();
+    assert_eq!(model._get_text("B1"), "2");
+    assert!(model.support.get(&b1).is_none());
+    assert!(!model.partial);
+    model.evaluate();
+    assert_eq!(model.support.get(&b1).map_or(0, Vec::len), 1);
+}
+
+#[test]
+fn many_formulas_on_two_sheets_each_get_the_result_of_their_precedents() {
+    let mut model = new_empty_model();
+    model.add_sheet("Sheet2").unwrap();
+    model._set("A1", "3");
+    let mut cells = Vec::new();
+    // Sheet2 first, so the walk meets a formula of the second sheet before one of the first.
+    for row in 1..=50 {
+        // One text in each cell of column B: each cell has a formula of its own, which reads Sheet1!A1.
+        model
+            .set_user_input(1, row, 2, "=Sheet1!A1+1".to_string())
+            .unwrap();
+        // A filled text in column C: every cell shares one formula, which reads the cell to its left.
+        model
+            .set_user_input(1, row, 3, format!("=B{row}*2"))
+            .unwrap();
+        cells.push((1, row, 3));
+        cells.push((1, row, 2));
+    }
+    model._set("B1", "=Sheet2!C50+A1");
+    model._set("C1", "=SUM(Sheet2!B1:B50)");
+    cells.push(B1);
+    cells.push(C1);
+    model.evaluate_cells(&cells).unwrap();
+    for row in 1..=50 {
+        assert_eq!(model.get_formatted_cell_value(1, row, 2).unwrap(), "4");
+        assert_eq!(model.get_formatted_cell_value(1, row, 3).unwrap(), "8");
+    }
+    assert_eq!(model._get_text("B1"), "11");
+    assert_eq!(model._get_text("C1"), "200");
+}

@@ -242,6 +242,9 @@ pub struct Model<'a> {
     /// IronXL: true while `evaluate_formula_at` runs. A cell then gives its current value, and a formula
     /// cell its current result, without an evaluation, so the model stays as it was.
     pub(crate) read_only: bool,
+    /// IronXL: true while `evaluate_cells` runs. Only `evaluate` reads the support of a cell, and it records the
+    /// support again from the start, so a partial evaluation records none.
+    pub(crate) partial: bool,
     /// IronXL: the rows that a filter of a sheet hides, as (sheet index, 1-based row). The host gives them at runtime.
     /// `SUBTOTAL` skips a hidden row of this set with every function number, in each column of the row.
     pub(crate) filtered_rows: HashSet<(u32, i32)>,
@@ -444,6 +447,14 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// IronXL: records that `item` supports `cell`, for the order of the spill cells in `evaluate`. A partial
+    /// evaluation records nothing: `evaluate` clears the support and records it again before it reads it.
+    fn record_support(&mut self, cell: CellReferenceIndex, item: CellOrRange) {
+        if !self.partial {
+            self.support.entry(cell).or_default().push(item);
+        }
+    }
+
     /// IronXL: gives the range of the one cell `reference`. The cell becomes a precedent of
     /// `cell`, as a cell that `evaluate_node_in_context` reads.
     fn cell_reference_range(
@@ -451,14 +462,10 @@ impl<'a> Model<'a> {
         reference: CellReferenceIndex,
         cell: CellReferenceIndex,
     ) -> CalcResult {
-        self.support
-            .entry(cell)
-            .or_default()
-            .push(CellOrRange::Cell((
-                reference.sheet,
-                reference.row,
-                reference.column,
-            )));
+        self.record_support(
+            cell,
+            CellOrRange::Cell((reference.sheet, reference.row, reference.column)),
+        );
         CalcResult::Range {
             left: reference,
             right: reference,
@@ -703,10 +710,7 @@ impl<'a> Model<'a> {
                 if !absolute_column {
                     column1 += cell.column;
                 }
-                self.support
-                    .entry(cell)
-                    .or_default()
-                    .push(CellOrRange::Cell((*sheet_index, row1, column1)));
+                self.record_support(cell, CellOrRange::Cell((*sheet_index, row1, column1)));
                 self.evaluate_cell(CellReferenceIndex {
                     sheet: *sheet_index,
                     row: row1,
@@ -757,16 +761,16 @@ impl<'a> Model<'a> {
                 } else {
                     *column2 + cell.column
                 };
-                self.support
-                    .entry(cell)
-                    .or_default()
-                    .push(CellOrRange::Range((
+                self.record_support(
+                    cell,
+                    CellOrRange::Range((
                         *sheet_index,
                         r1.min(r2),
                         c1.min(c2),
                         r1.max(r2),
                         c1.max(c2),
-                    )));
+                    )),
+                );
                 CalcResult::Range {
                     left: CellReferenceIndex {
                         sheet: *sheet_index,
@@ -1872,6 +1876,7 @@ impl<'a> Model<'a> {
             cf_cache: HashMap::new(),
             date_system: DateSystem::default(),
             read_only: false,
+            partial: false,
             filtered_rows: HashSet::new(),
         };
 
@@ -2725,7 +2730,7 @@ impl<'a> Model<'a> {
             column,
         };
         let shared_formulas = &mut worksheet.shared_formulas;
-        let mut parsed_formula = self.parser.parse(formula, &cell_reference);
+        let mut parsed_formula = self.parser.parse_moved(formula, &cell_reference);
         // If the formula fails to parse try adding a parenthesis
         // SUM(A1:A3  => SUM(A1:A3)
         if let Node::ParseErrorKind { .. } = parsed_formula {
@@ -3303,12 +3308,13 @@ impl<'a> Model<'a> {
         }
         self.clear_variable_stack();
         self.clear_lambdas();
+        // Each given cell gets a state, so the states grow once for all of them.
+        self.cells.reserve(cells.len());
         for &(sheet, row, column) in cells {
             self.cells.remove(&(sheet, row, column));
-            // Each evaluation records the support of a cell again, so drop the old record.
-            self.support
-                .remove(&CellReferenceIndex { sheet, row, column });
         }
+        // The support of a cell stays as the last `evaluate` recorded it, and no other evaluation reads it.
+        self.partial = true;
         let mut walk = PrecedentWalk::default();
         for &(sheet, row, column) in cells {
             self.evaluate_cell_after_precedents(
@@ -3316,6 +3322,7 @@ impl<'a> Model<'a> {
                 &mut walk,
             );
         }
+        self.partial = false;
         Ok(())
     }
 
