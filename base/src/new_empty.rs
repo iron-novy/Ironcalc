@@ -745,6 +745,7 @@ impl<'a> Model<'a> {
             cf_cache: HashMap::new(),
             date_system: DateSystem::default(),
             read_only: false,
+            partial: false,
             filtered_rows: HashSet::new(),
         };
         model.parse_formulas();

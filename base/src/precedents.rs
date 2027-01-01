@@ -91,13 +91,28 @@ enum Step {
     Visit,
 }
 
+/// The static references of one parsed formula in `PrecedentWalk::references`.
+#[derive(Clone, Copy)]
+struct Collected {
+    /// The formula has references that only its evaluation finds.
+    dynamic: bool,
+    start: usize,
+    end: usize,
+}
+
 /// The state of the precedent walks of one evaluation pass.
 ///
 /// It is valid only while no formula changes, so a pass creates a new one.
 #[derive(Default)]
 pub(crate) struct PrecedentWalk {
-    /// The precedents of each parsed formula, by `(sheet, formula index)`.
-    formulas: HashMap<(u32, i32), FormulaPrecedents>,
+    /// The precedents of each parsed formula that the walk met, by sheet and then by formula index. A list, not a
+    /// map, finds them, and one list holds the references of all of them, so a pass over many formulas that are each
+    /// in one cell makes no map entry and no list for each formula (IronXL).
+    formulas: Vec<Vec<Option<Collected>>>,
+    /// The references of the formulas of `formulas`.
+    references: Vec<Precedent>,
+    /// The references of one formula while they are collected.
+    collected: FormulaPrecedents,
     states: HashMap<CellKey, VisitState>,
     frames: Vec<Frame>,
     pending: Vec<CellKey>,
@@ -222,19 +237,9 @@ impl Model<'_> {
             None => return,
         };
         let (sheet, row, column) = cell;
-        let precedents = walk.formulas.entry((sheet, formula)).or_insert_with(|| {
-            let mut precedents = FormulaPrecedents::default();
-            if let Some((node, _)) = self
-                .parsed_formulas
-                .get(sheet as usize)
-                .and_then(|formulas| formulas.get(formula as usize))
-            {
-                self.collect_precedents(node, &mut precedents);
-            }
-            precedents
-        });
+        let precedents = self.formula_precedents(sheet, formula, walk);
         let start = walk.pending.len();
-        for precedent in &precedents.references {
+        for precedent in &walk.references[precedents.start..precedents.end] {
             self.push_precedent_cells(
                 *precedent,
                 (row, column),
@@ -251,6 +256,41 @@ impl Model<'_> {
             recursive,
         });
         walk.states.insert(cell, VisitState::OnStack);
+    }
+
+    /// The static references of the formula `formula` of `sheet`, collected the first time that the walk meets it.
+    fn formula_precedents(&self, sheet: u32, formula: i32, walk: &mut PrecedentWalk) -> Collected {
+        let (sheet, formula) = (sheet as usize, formula as usize);
+        if walk.formulas.len() <= sheet {
+            walk.formulas.resize_with(sheet + 1, Vec::new);
+        }
+        let known = &mut walk.formulas[sheet];
+        if known.len() <= formula {
+            let count = self.parsed_formulas.get(sheet).map_or(0, Vec::len);
+            known.resize(count.max(formula + 1), None);
+        }
+        if let Some(collected) = known[formula] {
+            return collected;
+        }
+        walk.collected.dynamic = false;
+        walk.collected.references.clear();
+        if let Some((node, _)) = self
+            .parsed_formulas
+            .get(sheet)
+            .and_then(|formulas| formulas.get(formula))
+        {
+            self.collect_precedents(node, &mut walk.collected);
+        }
+        let start = walk.references.len();
+        walk.references
+            .extend_from_slice(&walk.collected.references);
+        let collected = Collected {
+            dynamic: walk.collected.dynamic,
+            start,
+            end: walk.references.len(),
+        };
+        walk.formulas[sheet][formula] = Some(collected);
+        collected
     }
 
     /// Adds the formula and spill cells of a reference made from the cell at `base`.

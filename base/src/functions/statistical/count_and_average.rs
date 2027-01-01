@@ -186,6 +186,17 @@ impl<'a> Model<'a> {
                         }
                     }
                 }
+                CalcResult::Array(array) => {
+                    // IronXL: count each number element of an array, as Excel does. A text, a
+                    // Boolean, an empty, or an error element is not counted.
+                    for row in array {
+                        for node in row {
+                            if matches!(node, ArrayNode::Number(_)) {
+                                result += 1.0;
+                            }
+                        }
+                    }
+                }
                 _ => {
                     // Ignore everything else
                 }
